@@ -6,10 +6,19 @@ Input CSV columns (matched case/space-insensitively):
 Output CSV = same rows plus grouping columns (see OUTPUT_COLS).
 """
 
+import argparse
 import csv
 import sys
 
-import grouping_core
+if __package__:
+    # package context: `python -m src.group_variables`, or imported via the pinliner bundle
+    from .grouping_core import detect_groups, describe_member
+else:
+    # flat context: inlined with no parent package
+    from grouping_core import detect_groups, describe_member
+
+STDOUT_COLOR_GREEN = "\033[32m"
+STDOUT_COLOR_RESET = "\033[0m"
 
 OUTPUT_COLS = [
     'Group', 'Group size', 'Group members', 'Group score',
@@ -48,7 +57,7 @@ def read_csv(path):
     type_key = _find(keys, ['type', 'questiontype', 'responsetype', 'vartype'])
     weight_key = _find(keys, ['weight', 'w', 'importance'])
     if not (name_key and label_key and type_key):
-        raise SystemExit('Could not find name/label/type columns in header: %r' % keys)
+        raise ValueError('Could not find name/label/type columns in header: %r' % keys)
     rows = []
     for d in raw:
         name = (d.get(name_key) or '').strip()
@@ -109,16 +118,31 @@ def print_summary(detection, rows):
     print('Singletons (not grouped): ' + ', '.join(singletons))
 
 
-def main(argv):
-    if len(argv) < 2:
-        print(__doc__)
-        print('usage: group_variables.py INPUT.csv [OUTPUT.csv]')
-        return 1
-    in_path = argv[1]
-    out_path = argv[2] if len(argv) > 2 else in_path.rsplit('.', 1)[0] + '.grouped.csv'
+def entry_point(*argcs, **kwargs):
+    parser = argparse.ArgumentParser(
+        description="Group flat variable names into hierarchical groups",
+        prog='group',
+    )
+    parser.add_argument(
+        '--input',
+        type=str,
+        required=True,
+        help='Input CSV with name/label/type columns',
+    )
+    parser.add_argument(
+        '--output',
+        type=str,
+        help='Output CSV (default: INPUT with a .grouped.csv suffix)',
+    )
+    args, _ = parser.parse_known_args()
+
+    in_path = args.input
+    out_path = args.output
+    if not out_path:
+        out_path = in_path.rsplit('.', 1)[0] + '.grouped.csv'
 
     rows, name_key, label_key, type_key = read_csv(in_path)
-    detection = grouping_core.detect_groups(rows)
+    detection = detect_groups(rows)
 
     fieldnames = [name_key, label_key, type_key, 'Weight'] + OUTPUT_COLS
     with open(out_path, 'w', newline='', encoding='utf-8') as f:
@@ -127,16 +151,16 @@ def main(argv):
         for i, (name, label, typ, weight) in enumerate(rows):
             gi = detection.assignment[i]
             group = detection.groups[gi] if gi is not None else None
-            info = grouping_core.describe_member(group, name, label) if group is not None else None
+            info = describe_member(group, name, label) if group is not None else None
             row = {name_key: name, label_key: label, type_key: typ, 'Weight': '%g' % weight}
             row.update(build_output_row(name, label, group, info))
             writer.writerow(row)
 
     print_summary(detection, rows)
     print('')
-    print('Wrote %s' % out_path)
+    print(f'{STDOUT_COLOR_GREEN}saving as "{out_path}"{STDOUT_COLOR_RESET}')
     return 0
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv))
+    sys.exit(entry_point())

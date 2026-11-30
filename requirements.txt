@@ -1,0 +1,7 @@
+# Runtime dependencies (pip-installable packages), one per line.
+# Install with:  pip install -r requirements.txt
+#
+# The `group` program is dependency-free beyond the Python standard library:
+# src/launcher.py imports the grouping module lazily, so it runs without any
+# third-party packages. This comment-only file is a no-op for `pip install -r`.
+
