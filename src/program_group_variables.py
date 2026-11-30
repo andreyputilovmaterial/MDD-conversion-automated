@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI entry point: read a CSV, run grouping_core.detect_groups, write CSV.
+"""CLI entry point: read a CSV, run grouping.grouping_core.detect_groups, write CSV.
 
 Input CSV columns (matched case/space-insensitively):
     "Variable name" (or "name"), "Label", "Type", optional "Weight".
@@ -11,11 +11,11 @@ import csv
 import sys
 
 if __package__:
-    # package context: `python -m src.group_variables`, or imported via the pinliner bundle
-    from .grouping_core import detect_groups, describe_member
+    # package context: `python -m src.program_group_variables`, or imported via the pinliner bundle
+    from .grouping.grouping_core import detect_groups, describe_member
 else:
     # flat context: inlined with no parent package
-    from grouping_core import detect_groups, describe_member
+    from grouping.grouping_core import detect_groups, describe_member
 
 STDOUT_COLOR_GREEN = "\033[32m"
 STDOUT_COLOR_RESET = "\033[0m"

@@ -1,7 +1,23 @@
 # Runtime dependencies (pip-installable packages), one per line.
 # Install with:  pip install -r requirements.txt
+
+# Reads SPSS .sav variable metadata for the `spss_read_vars` program. It is
+# imported lazily, so the `group` program still runs without it.
+pyreadstat>=1.3.8
+
+# Notes on pyreadstat's own dependencies (installed automatically by pip, so
+# they do NOT need to be listed above):
 #
-# The `group` program is dependency-free beyond the Python standard library:
-# src/launcher.py imports the grouping module lazily, so it runs without any
-# third-party packages. This comment-only file is a no-op for `pip install -r`.
+#   numpy    - pyreadstat's native reader returns / works on numpy arrays.
+#
+#   narwhals - a lightweight "dataframe-agnostic" compatibility layer that lets
+#              pyreadstat produce pandas OR polars dataframes without depending
+#              on either one. That is why `pip freeze` shows it after installing
+#              pyreadstat; it is a transitive dependency, not something this
+#              project uses directly.
+#
+# pandas is intentionally NOT required: `spss_read_vars` calls
+# read_sav(..., output_format="dict"), which returns numpy arrays and skips the
+# pandas conversion entirely.
+
 

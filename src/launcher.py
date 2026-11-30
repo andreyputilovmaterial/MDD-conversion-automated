@@ -14,8 +14,8 @@ STDOUT_COLOR_GREEN = "\033[32m"
 
 def _import_module(flat_name):
     # Lazily import an entry-point module. `flat_name` is the module's dotted
-    # path below the launcher package, e.g. 'group_variables'. Imports are
-    # selected on `__package__` (set reliably by the import system in every
+    # path below the launcher package, e.g. 'program_group_variables'. Imports
+    # are selected on `__package__` (set reliably by the import system in every
     # case), not `__name__`.
     if __package__:
         # package context: `python -m src.launcher`, or imported via the bundle
@@ -26,8 +26,13 @@ def _import_module(flat_name):
 
 
 def call_group_program(*argcs, **kwargs):
-    group_variables = _import_module('group_variables')
-    return group_variables.entry_point(*argcs, **kwargs)
+    program_group_variables = _import_module('program_group_variables')
+    return program_group_variables.entry_point(*argcs, **kwargs)
+
+
+def call_spss_read_vars_program(*argcs, **kwargs):
+    program_spss_read_vars = _import_module('program_spss_read_vars')
+    return program_spss_read_vars.entry_point(*argcs, **kwargs)
 
 
 def call_test_program(*argcs, **kwargs):
@@ -45,6 +50,7 @@ def call_done_program(*argcs, **kwargs):
 
 run_programs = {
     'group': call_group_program,
+    'spss_read_vars': call_spss_read_vars_program,
     'test': call_test_program,
     'done': call_done_program,
 }
