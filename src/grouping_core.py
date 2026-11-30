@@ -1,0 +1,320 @@
+"""Statistical grouping of flat variable names into hierarchical groups.
+
+Pure computation module: no CSV, no CLI. Input is an iterable of row tuples;
+output is native Python structures (dataclasses, tuples, dicts).
+
+Contract
+--------
+detect_groups(rows) accepts an iterable of row tuples:
+    (name, label, type)             # weight defaults to 1.0
+    (name, label, type, weight)     # weight is a float
+
+and returns a Detection with:
+    groups     : tuple[Group]      group-level metadata + member indices
+    assignment : tuple[int|None]   group index (into groups) per input row
+
+describe_member(group, name, label) returns a MemberInfo for one member.
+"""
+
+from collections import defaultdict
+from dataclasses import dataclass
+
+# ---- Tunable scoring weights ----
+W_COUNT = 1.0     # per weighted member
+W_PREFIX = 2.0    # per char of common name prefix
+W_SUFFIX = 2.0    # per char of common name suffix
+W_RATIO = 1.0     # per unit of (common length / name length)
+W_NUMERIC = 3.0   # iterative part is purely numeric
+W_FIXED = 2.0     # numeric and zero-padded (fixed width)
+W_MIDLEN = 1.0    # per extra char of iterative length (single char -> 0)
+W_MIXED = 2.0     # penalty when iterative part mixes char classes
+W_LABEL = 0.05    # per char of common label part (weak)
+LABEL_CAP = 3.0   # cap on the label contribution
+W_REACH = 0.2     # penalty per leaked row (matches pattern, different Type)
+
+SCORE_THRESHOLD = 6.0
+MIN_MEMBERS = 2
+GV_PREFIX = ".gv"  # MDD grid-variable prefix for the reconstructed suffix
+
+
+@dataclass(frozen=True)
+class Group:
+    base: str
+    type: str
+    prefix: str
+    suffix: str
+    prefix_atoms: int
+    suffix_atoms: int
+    iterative_kind: str
+    score: float
+    weighted_size: float
+    member_count: int
+    leakage: int
+    label_common_prefix: str
+    label_common_suffix: str
+    member_indices: tuple
+    breakdown: dict
+
+
+@dataclass(frozen=True)
+class MemberInfo:
+    name_iterative: str
+    label_iterative: str
+    reconstructed_name: str
+    reconstructed_label: str
+
+
+@dataclass(frozen=True)
+class Detection:
+    groups: tuple
+    assignment: tuple
+
+
+def tokenize(s):
+    """Split into (kind, value) atoms: digit runs atomic, other chars single."""
+    atoms = []
+    i = 0
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if c.isdigit():
+            j = i
+            while j < n and s[j].isdigit():
+                j += 1
+            atoms.append(('digit', s[i:j]))
+            i = j
+        else:
+            kind = 'letter' if c.isalpha() else ('sep' if c == '_' else 'other')
+            atoms.append((kind, c))
+            i += 1
+    return atoms
+
+
+def atoms_to_str(atoms):
+    return ''.join(v for _k, v in atoms)
+
+
+def common_prefix_chars(strings):
+    m = min((len(s) for s in strings), default=0)
+    for i in range(m):
+        c = strings[0][i]
+        if any(s[i] != c for s in strings[1:]):
+            return i
+    return m
+
+
+def common_suffix_chars(strings):
+    m = min((len(s) for s in strings), default=0)
+    for i in range(1, m + 1):
+        c = strings[0][-i]
+        if any(s[-i] != c for s in strings[1:]):
+            return i - 1
+    return m
+
+
+def strip_trailing_separators(s):
+    while s and not s[-1].isalnum():
+        s = s[:-1]
+    return s
+
+
+def reconstruct_name(prefix, middle, suffix):
+    base = strip_trailing_separators(prefix)
+    out = base + '[' + middle + ']'
+    if suffix:
+        out += GV_PREFIX + suffix
+    return out
+
+
+def reconstruct_label(prefix, middle, suffix):
+    return prefix + '{' + middle + '}' + suffix
+
+
+def _normalize(row):
+    if len(row) == 3:
+        return row[0], row[1], row[2], 1.0
+    if len(row) == 4:
+        return row[0], row[1], row[2], float(row[3])
+    raise ValueError('row must be a (name, label, type[, weight]) tuple: %r' % (row,))
+
+
+def _score_candidate(pkey, skey, rows, leakage):
+    weights = [r['weight'] for r in rows]
+    n = sum(weights)
+    k = len(rows)
+
+    cp = sum(len(v) for _k, v in pkey)
+    cs = sum(len(v) for _k, v in skey)
+    name_len = sum(sum(len(v) for _k, v in r['name_atoms']) for r in rows) / k
+    common_ratio = (cp + cs) / name_len if name_len else 0.0
+
+    middles = []
+    for r in rows:
+        atoms = r['name_atoms']
+        p = len(pkey)
+        s = len(skey)
+        middles.append(atoms[p:len(atoms) - s])
+
+    all_digit = all(a[0] == 'digit' for mid in middles for a in mid)
+    all_letter = all(a[0] == 'letter' for mid in middles for a in mid)
+    mid_strs = [atoms_to_str(mid) for mid in middles]
+    mid_lens = [len(ms) for ms in mid_strs]
+    fixed = all_digit and len(set(mid_lens)) == 1
+    mid_len = sum(mid_lens) / len(mid_lens)
+
+    is_clean = all_digit or all_letter
+    numeric_bonus = W_NUMERIC if all_digit else 0.0
+    fixed_bonus = W_FIXED if fixed else 0.0
+    midlen_score = W_MIDLEN * max(0.0, mid_len - 1.0) if is_clean else 0.0
+    mixed_penalty = 0.0 if is_clean else W_MIXED
+
+    labels = [r['label'] for r in rows]
+    lcp = common_prefix_chars(labels)
+    lcs = common_suffix_chars(labels)
+    label_score = min(LABEL_CAP, W_LABEL * (lcp + lcs))
+
+    reach_penalty = W_REACH * leakage
+
+    count_score = W_COUNT * n
+    name_score = W_PREFIX * cp + W_SUFFIX * cs + W_RATIO * common_ratio
+    score = (count_score + name_score + numeric_bonus + fixed_bonus
+             + midlen_score + label_score - mixed_penalty - reach_penalty)
+
+    if all_digit and fixed:
+        kind = 'numeric-fixed'
+    elif all_digit:
+        kind = 'numeric'
+    elif all_letter:
+        kind = 'alphabetic'
+    else:
+        kind = 'mixed'
+
+    details = dict(
+        count_score=count_score, name_score=name_score,
+        numeric_bonus=numeric_bonus, fixed_bonus=fixed_bonus,
+        midlen_score=midlen_score, mixed_penalty=mixed_penalty,
+        label_score=label_score, reach_penalty=reach_penalty,
+        score=score, cp=cp, cs=cs, lcp=lcp, lcs=lcs, n=n, k=k,
+        kind=kind, prefix=atoms_to_str(pkey), suffix=atoms_to_str(skey),
+    )
+    return score, details
+
+
+def _build_candidates(internal, rows_by_id):
+    by_pattern = defaultdict(list)
+    by_pattern_type = defaultdict(list)
+    for r in internal:
+        atoms = r['name_atoms']
+        n = len(atoms)
+        for p in range(n + 1):
+            for s in range(n - p):
+                if p + s == 0:
+                    continue
+                pkey = tuple(atoms[:p])
+                skey = tuple(atoms[n - s:]) if s else ()
+                by_pattern[(pkey, skey)].append(r['id'])
+                by_pattern_type[(pkey, skey, r['type'])].append(r['id'])
+
+    candidates = []
+    for (pkey, skey, typ), ids in by_pattern_type.items():
+        if len(ids) < MIN_MEMBERS:
+            continue
+        middles = set()
+        for i in ids:
+            atoms = rows_by_id[i]['name_atoms']
+            p = len(pkey)
+            s = len(skey)
+            middles.add(tuple(atoms[p:len(atoms) - s]))
+        if len(middles) < 2:
+            continue
+        group_rows = [rows_by_id[i] for i in ids]
+        leakage = len(by_pattern[(pkey, skey)]) - len(ids)
+        score, details = _score_candidate(pkey, skey, group_rows, leakage)
+        details.update(pkey=pkey, skey=skey, type=typ, ids=ids, leakage=leakage)
+        candidates.append(details)
+    return candidates
+
+
+def _select_groups(candidates):
+    scored = sorted(candidates, key=lambda c: (c['score'], c['k']), reverse=True)
+    assigned = {}
+    selected = []
+    for c in scored:
+        if c['score'] < SCORE_THRESHOLD:
+            continue
+        if any(i in assigned for i in c['ids']):
+            continue
+        for i in c['ids']:
+            assigned[i] = c
+        selected.append(c)
+    return selected, assigned
+
+
+def detect_groups(rows):
+    """Group rows; return Detection. rows: iterable of (name, label, type[, weight])."""
+    rows = [_normalize(r) for r in rows]
+    internal = []
+    for i, (name, label, typ, weight) in enumerate(rows):
+        internal.append(dict(id=i, name=name, label=label, type=typ,
+                             weight=weight, name_atoms=tokenize(name)))
+    rows_by_id = {r['id']: r for r in internal}
+
+    selected, assigned = _select_groups(_build_candidates(internal, rows_by_id))
+
+    groups = []
+    for c in selected:
+        first = rows_by_id[c['ids'][0]]
+        label_common_prefix = first['label'][:c['lcp']]
+        label_common_suffix = (first['label'][len(first['label']) - c['lcs']:]
+                               if c['lcs'] else '')
+        groups.append(Group(
+            base=strip_trailing_separators(c['prefix']),
+            type=c['type'],
+            prefix=c['prefix'],
+            suffix=c['suffix'],
+            prefix_atoms=len(c['pkey']),
+            suffix_atoms=len(c['skey']),
+            iterative_kind=c['kind'],
+            score=c['score'],
+            weighted_size=c['n'],
+            member_count=c['k'],
+            leakage=c['leakage'],
+            label_common_prefix=label_common_prefix,
+            label_common_suffix=label_common_suffix,
+            member_indices=tuple(c['ids']),
+            breakdown=dict(
+                count=c['count_score'], name=c['name_score'],
+                numeric=c['numeric_bonus'], fixed=c['fixed_bonus'],
+                midlen=c['midlen_score'], mixed=c['mixed_penalty'],
+                label=c['label_score'], reach=c['reach_penalty'],
+            ),
+        ))
+
+    idx_of = {id(c): j for j, c in enumerate(selected)}
+    assignment = tuple(idx_of[id(assigned[i])] if i in assigned else None
+                       for i in range(len(internal)))
+
+    return Detection(groups=tuple(groups), assignment=assignment)
+
+
+def describe_member(group, name, label):
+    """Return per-member info for one member of a group."""
+    atoms = tokenize(name)
+    middle = atoms_to_str(atoms[group.prefix_atoms:len(atoms) - group.suffix_atoms])
+
+    start = len(group.label_common_prefix)
+    end = len(label) - len(group.label_common_suffix) if group.label_common_suffix else len(label)
+    if end < start:
+        end = start
+    label_prefix = label[:start]
+    label_middle = label[start:end]
+    label_suffix = label[end:]
+
+    return MemberInfo(
+        name_iterative=middle,
+        label_iterative=label_middle,
+        reconstructed_name=reconstruct_name(group.prefix, middle, group.suffix),
+        reconstructed_label=reconstruct_label(label_prefix, label_middle, label_suffix),
+    )
+
+
