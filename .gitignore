@@ -1,14 +1,48 @@
-## Ignore everything in this directory
-# *
+# --- Proprietary / sensitive data ---
 *.mdd
-**/[Tt]est*
-ref.py
-Test.py
-report.*
-# Except this file
-!.gitignore
+*.ddf
 
+# Outputs / generated artifacts
+dist/
+build/
+**/GENERATED/
+
+# Reports generated from real data
+report.*
+
+# Examples directory (top-level only)
 examples/
+
+# Test directories with real sensitive data (any level); regular tests/ are tracked
+tests-real-sensitive-data/
+
+# --- Python artifacts ---
+__pycache__/
+*.pyc
+.venv/
+
+# --- OS junk files ---
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+.Spotlight-V100/
+.Trashes/
+
+# Optional: Windows shortcuts
+*.lnk
 
 # Provisional planning notes (e.g. .roadmap-reorder-arguments.md)
 .roadmap-*
+
+# Keep .gitignore itself
+!.gitignore
