@@ -2,14 +2,34 @@
 
 ## Data flow
 
-The `group` program reads a CSV of flat variable rows (`name`, `label`, `type`, optional
-`weight`), runs `src/grouping/grouping_core.detect_groups`, and writes the same rows plus
-grouping columns to a `.grouped.csv` output.
+Both programs read and write a single shared **conversion map** (`.xlsx`) with two
+sheets:
 
-The `spss_read_vars` program reads an SPSS `.sav` file's variable metadata with
-`pyreadstat`, derives the `Type` wording via `src/type_string/spss_type_string.type_string`,
-and writes `Variable name` / `Label` / `Type` columns to a `.variables.csv` output — the
-same three columns `group` consumes.
+- `overview` — key/value pairs: source `.sav` file name, its fully resolved path, and
+  the last-update time.
+- `variables` — one row per variable. Identity columns (`Variable name`, `Label`,
+  `Type`, `Weight`) are followed by the grouping columns and the tracking columns
+  (`Status`, `First discovered`, `First modified`, `Issues`).
+
+`spss_read_vars` reads an SPSS `.sav` file's variable metadata with `pyreadstat`,
+derives the `Type` wording via `src/type_string/spss_type_string.type_string`, and
+merges those rows into the map. Rows are never removed: new variables are inserted at
+their SPSS position and variables absent from the current file are marked `historic`.
+The merge/ordering logic lives in `src/map/map_core.merge_orders`.
+
+`group` reads the map's `variables` sheet, runs `src/grouping/grouping_core.detect_groups`,
+and writes the grouping columns back. On a fresh map it groups every row; on a
+partially filled map it only fills the unfilled rows (extending existing groups where
+a new row clearly fits). Existing groups with no detectable common prefix/suffix are
+reported as red console warnings and recorded in the `Issues` column.
+
+## Module layout
+
+- `src/map/map_core.py` — pure data model and merge/ordering logic (no third-party deps).
+- `src/map/xlsx_io.py` — `openpyxl`-backed read/write; `openpyxl` is imported lazily.
+- `src/grouping/grouping_core.py` — pure grouping computation (plus
+  `fit_group` / `group_from_columns` used to extend existing groups).
+- `src/type_string/spss_type_string.py` — the `Type` column wording.
 
 ## Submodules (`.gitmodules`)
 
@@ -24,28 +44,29 @@ same three columns `group` consumes.
 produce a single-file `dist/mdmautoconversion_bundle.py` with a `--main src.launcher
 --main-attr main` entry point, and copy `LICENSE`/`README.md` into `dist/`.
 
-`spss_read_vars` imports `pyreadstat` lazily (only when the program is invoked), so the
-bundle still builds and runs every other program without that optional dependency.
+`spss_read_vars` imports `pyreadstat` and `openpyxl` lazily (only when the relevant
+program is invoked), so the bundle still builds and runs every other program without
+those optional dependencies.
 
 ## Three ways to launch a program
 
 1. **Single-file bundle** (distribution):
 
    ```
-   python mdmautoconversion_bundle.py --program group --input foo.csv
+   python mdmautoconversion_bundle.py --program group --map map.xlsx
    ```
 
 2. **Direct module invocation** (development):
 
    ```
-   python -m src.program_group_variables --input foo.csv
+   python -m src.program_group_variables --map map.xlsx
    ```
 
 3. **Launcher proxy** (development):
 
    ```
-   python -m src.launcher --program group --input foo.csv
+   python -m src.launcher --program group --map map.xlsx
    ```
 
-The same three patterns apply to `spss_read_vars` (swap `group` → `spss_read_vars` and
-`program_group_variables` → `program_spss_read_vars`).
+The same three patterns apply to `spss_read_vars` (swap `group` → `spss_read_vars`,
+`program_group_variables` → `program_spss_read_vars`, and add `--input data.sav`).

@@ -318,3 +318,65 @@ def describe_member(group, name, label):
     )
 
 
+def group_from_columns(base, prefix, suffix, iterative_kind,
+                       label_prefix='', label_suffix=''):
+    """Reconstruct a lightweight :class:`Group` from the columns stored in the map.
+
+    The conversion map stores ``Name common prefix`` / ``Name common suffix`` /
+    ``Name iterative kind`` (and the label equivalents) per row; this rebuilds
+    just enough of a :class:`Group` so :func:`fit_group` and
+    :func:`describe_member` can be reused against it. Aggregate fields
+    (``score``, ``weighted_size``, ...) are not meaningful here and are zeroed.
+    """
+    return Group(
+        base=base,
+        type='',
+        prefix=prefix or '',
+        suffix=suffix or '',
+        prefix_atoms=len(tokenize(prefix or '')),
+        suffix_atoms=len(tokenize(suffix or '')),
+        iterative_kind=iterative_kind or '',
+        score=0.0,
+        weighted_size=0.0,
+        member_count=0,
+        leakage=0,
+        label_common_prefix=label_prefix or '',
+        label_common_suffix=label_suffix or '',
+        member_indices=(),
+        breakdown={},
+    )
+
+
+def fit_group(group, name, label):
+    """Return a :class:`MemberInfo` if ``name`` fits ``group``'s pattern, else ``None``.
+
+    A name "fits" when it starts with the group's common prefix, ends with its
+    common suffix, leaves a non-empty iterative middle, and that middle matches
+    the group's ``iterative_kind`` (numeric / alphabetic). This is used to
+    extend an already-filled group to a newly discovered row without running a
+    full detection pass over all rows.
+    """
+    atoms = tokenize(name)
+    p = group.prefix_atoms
+    s = group.suffix_atoms
+    if p + s >= len(atoms):
+        return None
+    if atoms_to_str(atoms[:p]) != (group.prefix or ''):
+        return None
+    suffix_part = atoms_to_str(atoms[len(atoms) - s:]) if s else ''
+    if suffix_part != (group.suffix or ''):
+        return None
+
+    middle = atoms[p:len(atoms) - s]
+    if not middle:
+        return None
+    if group.iterative_kind in ('numeric', 'numeric-fixed'):
+        if not all(a[0] == 'digit' for a in middle):
+            return None
+    elif group.iterative_kind == 'alphabetic':
+        if not all(a[0] == 'letter' for a in middle):
+            return None
+
+    return describe_member(group, name, label)
+
+

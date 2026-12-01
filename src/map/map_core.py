@@ -1,0 +1,162 @@
+"""Pure logic for the conversion map (no xlsx, no third-party imports).
+
+The "conversion map" is the single ``.xlsx`` file that both ``spss_read_vars``
+and ``group`` keep updating. This module holds the data model and the pure
+computation used to maintain it:
+
+- the fixed column layout of the ``variables`` sheet,
+- the merge/ordering logic that places new SPSS variables in position while
+  keeping historic rows (nothing is removed),
+- the versioning ``Status`` values and TZ-aware timestamps.
+
+The actual xlsx read/write lives in :mod:`map.xlsx_io` (which imports
+``openpyxl`` lazily, exactly like ``pyreadstat`` is imported lazily elsewhere).
+"""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+
+# Canonical column order of the "variables" sheet. Programs read/write these
+# columns by *name*, but this order is what gets written to the file.
+VARIABLES_COLS = [
+    'Variable name', 'Label', 'Type', 'Weight',
+    'Group', 'Group size', 'Group members', 'Group score',
+    'Name common prefix', 'Name common suffix', 'Name iterative part',
+    'Name iterative kind',
+    'Label common prefix', 'Label common suffix', 'Label iterative part',
+    'Reconstructed name', 'Reconstructed label', 'Pattern leakage',
+    'Status', 'First discovered', 'First modified', 'Issues',
+]
+
+# The "overview" sheet is a simple two-column key/value table.
+OVERVIEW_HEADER = ['Key', 'Value']
+
+OVERVIEW_KEY_SOURCE_NAME = 'Source file name'
+OVERVIEW_KEY_SOURCE_PATH = 'Source file path'
+OVERVIEW_KEY_LAST_UPDATED = 'Last updated'
+OVERVIEW_KEY_LAST_UPDATED_BY = 'Last updated by'
+
+# Canonical order for freshly created overview sheets.
+OVERVIEW_KEYS = [
+    OVERVIEW_KEY_SOURCE_NAME,
+    OVERVIEW_KEY_SOURCE_PATH,
+    OVERVIEW_KEY_LAST_UPDATED,
+    OVERVIEW_KEY_LAST_UPDATED_BY,
+]
+
+# Versioning status values for the ``Status`` column.
+STATUS_NEW = 'new'          # first seen in the current SPSS file
+STATUS_CURRENT = 'current'  # in the current SPSS file and already in the map
+STATUS_HISTORIC = 'historic'  # not in the current SPSS file, kept from earlier
+
+
+def now_iso():
+    """Return a TZ-aware ISO-8601 timestamp (local time, preserving the offset)."""
+    return datetime.now().astimezone().isoformat()
+
+
+@dataclass
+class MapData:
+    """In-memory representation of a conversion map.
+
+    ``overview`` maps an overview key to its value (insertion-ordered).
+    ``variables`` is a list of dicts, one per variable row, each keyed by the
+    :data:`VARIABLES_COLS` column names.
+    """
+    overview: dict = field(default_factory=dict)
+    variables: list = field(default_factory=list)
+
+
+def new_map():
+    """Return an empty :class:`MapData` with the canonical overview keys."""
+    return MapData(overview={k: '' for k in OVERVIEW_KEYS})
+
+
+def empty_variables_row(name='', label='', typ='', weight=''):
+    """Return a blank variables row with the given identity columns set."""
+    row = {c: '' for c in VARIABLES_COLS}
+    row['Variable name'] = name
+    row['Label'] = label
+    row['Type'] = typ
+    row['Weight'] = weight
+    return row
+
+
+def merge_orders(existing, current):
+    """Merge two ordered lists of unique names into one, tagging each name.
+
+    ``existing`` is the order of rows already in the map; ``current`` is the
+    order of variable names in the current SPSS file. Both are sequences of
+    unique names.
+
+    Returns a list of ``(name, status)`` pairs in the new row order:
+
+    - rows present in ``current`` appear in ``current`` order, so a new row is
+      placed *between* the variables that surround it in SPSS rather than being
+      appended at the bottom;
+    - rows present only in ``existing`` (historic) are kept — nothing is
+      removed — and are slotted next to their old neighbours;
+    - ``status`` is one of :data:`STATUS_NEW` / :data:`STATUS_CURRENT` /
+      :data:`STATUS_HISTORIC`.
+    """
+    existing = list(existing)
+    current = list(current)
+    current_set = set(current)
+    common = current_set & set(existing)
+
+    pos_in_current = {name: i for i, name in enumerate(current)}
+    pos_in_existing = {name: i for i, name in enumerate(existing)}
+
+    # Historic rows, in their old order.
+    historic = [name for name in existing if name not in current_set]
+
+    def ideal_gap(name):
+        """Best insertion slot (0..len(current)) for a historic name.
+
+        Prefer "right before the next common neighbour" over "right after the
+        previous one": when a row was removed and a new row was inserted in the
+        same gap, this keeps the new row at its exact SPSS position and slots
+        the historic row after it (instead of pushing the new row out of place).
+        """
+        i = pos_in_existing[name]
+        for j in range(i + 1, len(existing)):
+            if existing[j] in common:
+                # right before the next common neighbour
+                return pos_in_current[existing[j]]
+        for j in range(i - 1, -1, -1):
+            if existing[j] in common:
+                # right after the previous common neighbour
+                return pos_in_current[existing[j]] + 1
+        # no common neighbour at all -> append at the end
+        return len(current)
+
+    # Assign non-decreasing gaps while walking historic rows in their old
+    # order, so their relative order is preserved even when the surrounding
+    # anchors were reordered between versions.
+    placed = []
+    prev_gap = -1
+    for name in historic:
+        gap = ideal_gap(name)
+        if gap < prev_gap:
+            gap = prev_gap
+        placed.append((name, gap))
+        prev_gap = gap
+
+    gaps = [[] for _ in range(len(current) + 1)]
+    for name, gap in placed:
+        gaps[gap].append(name)
+
+    merged = []
+    for i, name in enumerate(current):
+        merged.extend(gaps[i])
+        merged.append(name)
+    merged.extend(gaps[len(current)])
+
+    result = []
+    for name in merged:
+        if name in current_set:
+            status = STATUS_CURRENT if name in common else STATUS_NEW
+        else:
+            status = STATUS_HISTORIC
+        result.append((name, status))
+    return result

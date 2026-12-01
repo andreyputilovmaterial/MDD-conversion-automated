@@ -1,0 +1,84 @@
+import sys
+
+import src.program_group_variables as pgroup
+from src.map import map_core
+from src.map import xlsx_io
+
+T0 = '2026-12-01T10:00:00+01:00'
+
+
+def _filled_row(name, group, prefix, suffix='', kind='numeric-fixed', label=''):
+    row = map_core.empty_variables_row(name, label, 'text')
+    row['Group'] = group
+    row['Group size'] = '2'
+    row['Group members'] = '2'
+    row['Group score'] = '1.00'
+    row['Name common prefix'] = prefix
+    row['Name common suffix'] = suffix
+    row['Name iterative kind'] = kind
+    row['Label common prefix'] = ''
+    row['Label common suffix'] = ''
+    row['Pattern leakage'] = '0'
+    return row
+
+
+def test_run_grouping_fresh_groups_everything():
+    data = map_core.new_map()
+    data.variables = [
+        map_core.empty_variables_row('DataCollection_001', 'A', 'text'),
+        map_core.empty_variables_row('DataCollection_002', 'B', 'text'),
+        map_core.empty_variables_row('RespondentID', 'ID', 'text'),
+    ]
+    data, warnings = pgroup.run_grouping(data, now=T0)
+    assert warnings == []
+    assert data.variables[0]['Group'] == 'DataCollection'
+    assert data.variables[1]['Group'] == 'DataCollection'
+    assert data.variables[2]['Group'] == ''  # singleton
+    assert data.variables[0]['First discovered'] == T0
+
+
+def test_run_grouping_partial_extends_existing_group():
+    data = map_core.new_map()
+    data.variables = [
+        _filled_row('DataCollection_001', 'DataCollection', 'DataCollection_'),
+        _filled_row('DataCollection_002', 'DataCollection', 'DataCollection_'),
+        map_core.empty_variables_row('DataCollection_003', 'C', 'text'),
+    ]
+    data, warnings = pgroup.run_grouping(data, now=T0)
+    assert warnings == []
+    assert data.variables[0]['Group'] == 'DataCollection'  # untouched
+    assert data.variables[1]['Group'] == 'DataCollection'  # untouched
+    assert data.variables[2]['Group'] == 'DataCollection'
+    assert data.variables[2]['Name iterative part'] == '003'
+
+
+def test_run_grouping_struggles_produces_warning():
+    data = map_core.new_map()
+    data.variables = [
+        _filled_row('foo', 'Mystery', ''),
+        _filled_row('bar', 'Mystery', ''),
+        map_core.empty_variables_row('baz', 'C', 'text'),
+    ]
+    data, warnings = pgroup.run_grouping(data, now=T0)
+    assert len(warnings) == 1
+    assert 'Mystery' in warnings[0][0]
+    assert warnings[0][1] == [0, 1]
+    # The unfilled row is not extended into the unexplained group.
+    assert data.variables[2]['Group'] == ''
+
+
+def test_entry_point_writes_issues_to_map(tmp_path, monkeypatch):
+    data = map_core.new_map()
+    data.variables = [
+        _filled_row('foo', 'Mystery', ''),
+        _filled_row('bar', 'Mystery', ''),
+    ]
+    path = tmp_path / 'map.xlsx'
+    xlsx_io.save_map(str(path), data)
+
+    monkeypatch.setattr(sys, 'argv', ['group', '--map', str(path)])
+    pgroup.entry_point()
+
+    loaded = xlsx_io.load_map(str(path))
+    assert 'Mystery' in loaded.variables[0]['Issues']
+    assert 'Mystery' in loaded.variables[1]['Issues']

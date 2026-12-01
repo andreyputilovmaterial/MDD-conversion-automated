@@ -5,35 +5,43 @@ Automates conversion of MDD and SPSS files. The shipped programs are:
 - `group` — groups flat variable names into hierarchical groups (e.g. turning
   `DataCollection_001`, `DataCollection_002`, … into a single `DataCollection` group).
 - `spss_read_vars` — reads variable metadata (name, label, type) from an SPSS `.sav`
-  file into a CSV suitable for the `group` program.
+  file into the conversion map.
+
+## The conversion map
+
+Both programs read and write the **same** `.xlsx` file, called the *conversion map*
+(passed with `--map`). It has two sheets:
+
+- `overview` — basic info: the source `.sav` file name, its fully resolved path, and
+  the time the map was last updated.
+- `variables` — one row per variable, with identity columns (`Variable name`,
+  `Label`, `Type`, `Weight`), grouping columns, and tracking columns
+  (`Status`, `First discovered`, `First modified`, `Issues`).
+
+The map is updated **in place** (nothing is removed). New variables are inserted at
+their SPSS position rather than appended, and variables that disappeared from the
+current `.sav` are kept and marked `historic`. Timestamps are time-zone-aware ISO
+strings.
 
 ## How to use it
 
 The distributable is a single-file bundle (`dist/mdmautoconversion_bundle.py`) plus a
-`LICENSE` and `README.md`. The `group` program needs only the Python standard library;
-`spss_read_vars` additionally needs `pyreadstat` (see `requirements.txt`).
+`LICENSE` and `README.md`. The `group` program needs the Python standard library plus
+`openpyxl`; `spss_read_vars` additionally needs `pyreadstat` (see `requirements.txt`).
 
-Run the grouping program:
+Read SPSS variable metadata into the map:
 
-```
-python mdmautoconversion_bundle.py --program group --input variables.csv [--output grouped.csv]
-```
-
-The input CSV must have name/label/type columns (matched case/space-insensitively):
-`Variable name` (or `name`), `Label`, `Type`, plus an optional `Weight` column. The
-output CSV contains the same rows plus grouping columns; when `--output` is omitted it
-is written next to the input as `<input>.grouped.csv`.
-
-Run the SPSS variable reader:
-
-```
+```console
 pip install -r requirements.txt
-python mdmautoconversion_bundle.py --program spss_read_vars --input data.sav [--output variables.csv]
+python mdmautoconversion_bundle.py --program spss_read_vars --input data.sav --map map.xlsx
 ```
 
-It writes `Variable name`, `Label`, and `Type` columns (the `Type` wording is derived
-from each variable's SPSS type). When `--output` is omitted it is written next to the
-input as `<input>.variables.csv`.
+Then fill the grouping columns (only the unfilled rows are touched when the map is
+already partially grouped):
+
+```console
+python mdmautoconversion_bundle.py --program group --map map.xlsx
+```
 
 ## For developers
 
@@ -45,9 +53,9 @@ the bundle with `--program done`.
 A program can be started three equivalent ways (using `group` as the example; the
 same applies to `spss_read_vars`):
 
-- **Single-file bundle** (distribution): `python mdmautoconversion_bundle.py --program group --input foo.csv`
-- **Direct module invocation** (development): `python -m src.program_group_variables --input foo.csv`
-- **Launcher proxy** (development): `python -m src.launcher --program group --input foo.csv`
+- **Single-file bundle** (distribution): `python mdmautoconversion_bundle.py --program group --map map.xlsx`
+- **Direct module invocation** (development): `python -m src.program_group_variables --map map.xlsx`
+- **Launcher proxy** (development): `python -m src.launcher --program group --map map.xlsx`
 
 See [Architecture](docs/architecture.md) for the internals.
 

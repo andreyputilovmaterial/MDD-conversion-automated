@@ -1,29 +1,35 @@
 #!/usr/bin/env python3
-"""CLI entry point: read variable metadata from an SPSS .sav file, write CSV.
+"""CLI entry point: read variable metadata from an SPSS .sav file into the conversion map.
 
-Output CSV columns are exactly the three the ``group`` program reads:
-``Variable name``, ``Label``, ``Type``. The ``Type`` wording comes from
-``spss_type_string.type_string`` (edit that module to change the wording).
+The conversion map is a single ``.xlsx`` file (see :mod:`map.map_core`) that is
+updated in place by both this program and ``group``. This program fills the
+``variables`` sheet with ``Variable name`` / ``Label`` / ``Type`` (the ``Type``
+wording comes from ``spss_type_string.type_string``) and updates the
+``overview`` sheet with the source file name, its resolved path and the update
+time.
 
-Requires the optional ``pyreadstat`` package at runtime; it is imported lazily
-so the bundle still builds and runs every other program without it.
+Requires the optional ``pyreadstat`` and ``openpyxl`` packages at runtime; both
+are imported lazily so the bundle still builds and runs every other program
+without them.
 """
 
 import argparse
-import csv
+import os
 import sys
 
 if __package__:
     # package context: `python -m src.program_spss_read_vars`, or imported via the pinliner bundle
     from .type_string.spss_type_string import type_string
+    from .map import map_core
+    from .map import xlsx_io
 else:
     # flat context: inlined with no parent package
     from type_string.spss_type_string import type_string
+    from map import map_core
+    from map import xlsx_io
 
 STDOUT_COLOR_GREEN = "\033[32m"
 STDOUT_COLOR_RESET = "\033[0m"
-
-OUTPUT_COLS = ['Variable name', 'Label', 'Type']
 
 
 def _load_pyreadstat():
@@ -82,17 +88,69 @@ def build_rows(names, labels, formats, measures=None):
     return rows
 
 
-def write_csv(rows, path):
-    """Write ``(name, label, type)`` rows to ``path`` as CSV."""
-    with open(path, 'w', newline='', encoding='utf-8') as f:
-        writer = csv.writer(f)
-        writer.writerow(OUTPUT_COLS)
-        writer.writerows(rows)
+def update_map_with_spss(data, rows, source_name, source_path, now=None):
+    """Update a :class:`MapData` with metadata read from an SPSS file.
+
+    ``rows`` is a list of ``(name, label, type)`` tuples in SPSS order.
+    Existing rows are kept (nothing is removed); new rows are inserted at their
+    SPSS position. Returns the same ``data`` object, mutated in place.
+    """
+    now = now or map_core.now_iso()
+
+    current = {name: (label, typ) for (name, label, typ) in rows}
+    current_names = [name for (name, _label, _typ) in rows]
+
+    existing_by_name = {row['Variable name']: row for row in data.variables}
+    existing_names = [row['Variable name'] for row in data.variables]
+
+    order = map_core.merge_orders(existing_names, current_names)
+
+    new_vars = []
+    for name, status in order:
+        if status == map_core.STATUS_HISTORIC:
+            row = dict(existing_by_name[name])
+            row['Status'] = map_core.STATUS_HISTORIC
+            if not row.get('First discovered'):
+                row['First discovered'] = now
+            if not row.get('First modified'):
+                row['First modified'] = now
+            new_vars.append(row)
+            continue
+
+        label, typ = current[name]
+        if status == map_core.STATUS_NEW:
+            row = map_core.empty_variables_row(name, label, typ)
+            row['Status'] = map_core.STATUS_NEW
+            row['First discovered'] = now
+            row['First modified'] = now
+        else:  # STATUS_CURRENT
+            old = existing_by_name[name]
+            row = dict(old)
+            row['Status'] = map_core.STATUS_CURRENT
+            if not row.get('First discovered'):
+                row['First discovered'] = now
+            if not row.get('First modified'):
+                row['First modified'] = now
+
+            changed = (old.get('Label', '') != label) or (old.get('Type', '') != typ)
+            if changed and row['First modified'] == row['First discovered']:
+                # First modification after discovery.
+                row['First modified'] = now
+            row['Label'] = label
+            row['Type'] = typ
+        new_vars.append(row)
+
+    data.variables = new_vars
+    data.overview[map_core.OVERVIEW_KEY_SOURCE_NAME] = source_name
+    data.overview[map_core.OVERVIEW_KEY_SOURCE_PATH] = source_path
+    data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED] = now
+    data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED_BY] = 'spss_read_vars'
+    return data
 
 
 def entry_point(*argcs, **kwargs):
     parser = argparse.ArgumentParser(
-        description="Read variable metadata from an SPSS .sav file and write a CSV",
+        description="Read variable metadata from an SPSS .sav file and update the conversion map",
         prog='spss_read_vars',
     )
     parser.add_argument(
@@ -102,23 +160,28 @@ def entry_point(*argcs, **kwargs):
         help='Input SPSS .sav file',
     )
     parser.add_argument(
-        '--output',
+        '--map',
         type=str,
-        help='Output CSV (default: INPUT with a .variables.csv suffix)',
+        required=True,
+        help='Conversion map .xlsx file (updated in place)',
     )
     args, _ = parser.parse_known_args()
 
     in_path = args.input
-    out_path = args.output
-    if not out_path:
-        out_path = in_path.rsplit('.', 1)[0] + '.variables.csv'
+    map_path = args.map
 
     names, labels, formats, measures = read_metadata(in_path)
     rows = build_rows(names, labels, formats, measures)
-    write_csv(rows, out_path)
+
+    source_path = os.path.abspath(in_path)
+    source_name = os.path.basename(source_path)
+
+    data = xlsx_io.load_map(map_path) if os.path.exists(map_path) else map_core.new_map()
+    update_map_with_spss(data, rows, source_name, source_path)
+    xlsx_io.save_map(map_path, data)
 
     print(f'{STDOUT_COLOR_GREEN}Read {len(rows)} variables from "{in_path}"{STDOUT_COLOR_RESET}')
-    print(f'{STDOUT_COLOR_GREEN}saving as "{out_path}"{STDOUT_COLOR_RESET}')
+    print(f'{STDOUT_COLOR_GREEN}updated map "{map_path}"{STDOUT_COLOR_RESET}')
     return 0
 
 

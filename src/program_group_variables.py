@@ -1,44 +1,45 @@
 #!/usr/bin/env python3
-"""CLI entry point: read a CSV, run grouping.grouping_core.detect_groups, write CSV.
+"""CLI entry point: fill the grouping columns in the conversion map (.xlsx).
 
-Input CSV columns (matched case/space-insensitively):
-    "Variable name" (or "name"), "Label", "Type", optional "Weight".
-Output CSV = same rows plus grouping columns (see OUTPUT_COLS).
+The conversion map is a single ``.xlsx`` file (see :mod:`map.map_core`) that is
+updated in place by both this program and ``spss_read_vars``. This program reads
+the ``variables`` sheet, runs :func:`grouping.grouping_core.detect_groups`, and
+writes the grouping columns back.
+
+Behaviour:
+
+- fresh map (no ``Group`` values yet) -> group every row, exactly as before;
+- partially filled map -> leave already-filled rows untouched and only fill the
+  unfilled rows (extending existing groups where a new row clearly fits, and
+  detecting new groups among the remaining rows).
+
+When an existing group has no detectable common prefix/suffix ("struggles"), the
+program prints a red warning and records it in the ``Issues`` column of the
+affected rows instead of extending that group.
 """
 
 import argparse
-import csv
+import os
 import sys
 
 if __package__:
     # package context: `python -m src.program_group_variables`, or imported via the pinliner bundle
-    from .grouping.grouping_core import detect_groups, describe_member
+    from .grouping.grouping_core import (
+        detect_groups, describe_member, fit_group, group_from_columns,
+    )
+    from .map import map_core
+    from .map import xlsx_io
 else:
     # flat context: inlined with no parent package
-    from grouping.grouping_core import detect_groups, describe_member
+    from grouping.grouping_core import (
+        detect_groups, describe_member, fit_group, group_from_columns,
+    )
+    from map import map_core
+    from map import xlsx_io
 
 STDOUT_COLOR_GREEN = "\033[32m"
 STDOUT_COLOR_RESET = "\033[0m"
-
-OUTPUT_COLS = [
-    'Group', 'Group size', 'Group members', 'Group score',
-    'Name common prefix', 'Name common suffix', 'Name iterative part',
-    'Name iterative kind',
-    'Label common prefix', 'Label common suffix', 'Label iterative part',
-    'Reconstructed name', 'Reconstructed label', 'Pattern leakage',
-]
-
-
-def _norm(h):
-    return (h or '').lower().replace(' ', '').replace('_', '').replace('-', '')
-
-
-def _find(keys, targets):
-    norm = {_norm(k): k for k in keys}
-    for t in targets:
-        if t in norm:
-            return norm[t]
-    return None
+STDOUT_COLOR_RED = "\033[31m"
 
 
 def _to_float(s):
@@ -48,117 +49,203 @@ def _to_float(s):
         return None
 
 
-def read_csv(path):
-    with open(path, newline='', encoding='utf-8-sig') as f:
-        raw = list(csv.DictReader(f))
-    keys = list(raw[0].keys()) if raw else []
-    name_key = _find(keys, ['variablename', 'name', 'variable', 'var'])
-    label_key = _find(keys, ['label', 'questiontext', 'text'])
-    type_key = _find(keys, ['type', 'questiontype', 'responsetype', 'vartype'])
-    weight_key = _find(keys, ['weight', 'w', 'importance'])
-    if not (name_key and label_key and type_key):
-        raise ValueError('Could not find name/label/type columns in header: %r' % keys)
-    rows = []
-    for d in raw:
-        name = (d.get(name_key) or '').strip()
+def _is_filled(row):
+    return bool((row.get('Group') or '').strip())
+
+
+def _row_tuple(row):
+    w = _to_float(row.get('Weight') or '')
+    if w is None:
+        w = 1.0
+    return (row.get('Variable name', ''), row.get('Label', ''),
+            row.get('Type', ''), w)
+
+
+def _append_issue(existing, msg):
+    existing = existing or ''
+    if msg in existing:
+        return existing
+    if existing.strip():
+        return existing + ' | ' + msg
+    return msg
+
+
+def _write_group(row, group, info):
+    row['Group'] = group.base
+    row['Group size'] = '%g' % group.weighted_size
+    row['Group members'] = group.member_count
+    row['Group score'] = '%.2f' % group.score
+    row['Name common prefix'] = group.prefix
+    row['Name common suffix'] = group.suffix
+    row['Name iterative part'] = info.name_iterative
+    row['Name iterative kind'] = group.iterative_kind
+    row['Label common prefix'] = group.label_common_prefix
+    row['Label common suffix'] = group.label_common_suffix
+    row['Label iterative part'] = info.label_iterative
+    row['Reconstructed name'] = info.reconstructed_name
+    row['Reconstructed label'] = info.reconstructed_label
+    row['Pattern leakage'] = group.leakage
+
+
+def _mark_modified(row, now):
+    if not row.get('First discovered'):
+        row['First discovered'] = now
+    if not row.get('First modified'):
+        row['First modified'] = now
+    if row['First modified'] == row['First discovered']:
+        row['First modified'] = now
+
+
+def _collect_existing_groups(rows):
+    groups = {}
+    for i, row in enumerate(rows):
+        name = (row.get('Group') or '').strip()
         if not name:
             continue
-        label = (d.get(label_key) or '').strip()
-        typ = (d.get(type_key) or '').strip()
-        w = _to_float(d.get(weight_key) or '') if weight_key else 1.0
-        if w is None:
-            w = 1.0
-        rows.append((name, label, typ, w))
-    return rows, name_key, label_key, type_key
+        g = groups.setdefault(name, {'indices': []})
+        g['indices'].append(i)
+        g.setdefault('prefix', (row.get('Name common prefix') or '').strip())
+        g.setdefault('suffix', (row.get('Name common suffix') or '').strip())
+        g.setdefault('iterative_kind', (row.get('Name iterative kind') or '').strip())
+        g.setdefault('label_prefix', (row.get('Label common prefix') or '').strip())
+        g.setdefault('label_suffix', (row.get('Label common suffix') or '').strip())
+        g.setdefault('copy', {
+            'Group': name,
+            'Group size': row.get('Group size', ''),
+            'Group members': row.get('Group members', ''),
+            'Group score': row.get('Group score', ''),
+            'Name common prefix': row.get('Name common prefix', ''),
+            'Name common suffix': row.get('Name common suffix', ''),
+            'Name iterative kind': row.get('Name iterative kind', ''),
+            'Label common prefix': row.get('Label common prefix', ''),
+            'Label common suffix': row.get('Label common suffix', ''),
+            'Pattern leakage': row.get('Pattern leakage', ''),
+        })
+    return groups
 
 
-def build_output_row(name, label, group, info):
-    if group is None:
-        out = {c: '' for c in OUTPUT_COLS}
-        out['Reconstructed name'] = name
-        out['Reconstructed label'] = label
-        return out
-    return {
-        'Group': group.base,
-        'Group size': '%g' % group.weighted_size,
-        'Group members': group.member_count,
-        'Group score': '%.2f' % group.score,
-        'Name common prefix': group.prefix,
-        'Name common suffix': group.suffix,
-        'Name iterative part': info.name_iterative,
-        'Name iterative kind': group.iterative_kind,
-        'Label common prefix': group.label_common_prefix,
-        'Label common suffix': group.label_common_suffix,
-        'Label iterative part': info.label_iterative,
-        'Reconstructed name': info.reconstructed_name,
-        'Reconstructed label': info.reconstructed_label,
-        'Pattern leakage': group.leakage,
-    }
+def run_grouping(data, now=None):
+    """Fill grouping columns for unfilled rows; return ``(data, warnings)``.
+
+    ``warnings`` is a list of ``(message, [row_indices])``. Mutates ``data``.
+    """
+    now = now or map_core.now_iso()
+    rows = data.variables
+    names = [row.get('Variable name', '') for row in rows]
+    warnings = []
+
+    if not any(_is_filled(row) for row in rows):
+        # Fresh map: group everything, exactly like before.
+        tuples = [_row_tuple(row) for row in rows]
+        detection = detect_groups(tuples)
+        for i, row in enumerate(rows):
+            gi = detection.assignment[i]
+            group = detection.groups[gi] if gi is not None else None
+            if group is not None:
+                info = describe_member(group, names[i], row.get('Label', ''))
+                _write_group(row, group, info)
+                _mark_modified(row, now)
+        data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED] = now
+        data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED_BY] = 'group'
+        return data, warnings
+
+    groups = _collect_existing_groups(rows)
+    unfilled = [i for i, row in enumerate(rows) if not _is_filled(row)]
+
+    # Existing groups with no detectable common part cannot be extended.
+    for gname, gmeta in groups.items():
+        if not gmeta['prefix'] and not gmeta['suffix']:
+            warnings.append((
+                'Group "%s" has no detectable common prefix/suffix; '
+                'cannot extend it to new rows.' % gname,
+                list(gmeta['indices']),
+            ))
+
+    # Try to extend each existing (extendable) group to each unfilled row.
+    extended = {}
+    for i in unfilled:
+        matches = []
+        for gname, gmeta in groups.items():
+            if not gmeta['prefix'] and not gmeta['suffix']:
+                continue
+            g = group_from_columns(gname, gmeta['prefix'], gmeta['suffix'],
+                                   gmeta['iterative_kind'],
+                                   gmeta['label_prefix'], gmeta['label_suffix'])
+            info = fit_group(g, names[i], rows[i].get('Label', ''))
+            if info is not None:
+                matches.append((gmeta, info))
+        if len(matches) == 1:
+            extended[i] = matches[0]
+
+    for i, (gmeta, info) in extended.items():
+        row = rows[i]
+        for col, val in gmeta['copy'].items():
+            row[col] = val
+        row['Name iterative part'] = info.name_iterative
+        row['Label iterative part'] = info.label_iterative
+        row['Reconstructed name'] = info.reconstructed_name
+        row['Reconstructed label'] = info.reconstructed_label
+        _mark_modified(row, now)
+
+    remaining = [i for i in unfilled if i not in extended]
+    if remaining:
+        tuples = [_row_tuple(rows[i]) for i in remaining]
+        detection = detect_groups(tuples)
+        for k, i in enumerate(remaining):
+            gi = detection.assignment[k]
+            group = detection.groups[gi] if gi is not None else None
+            if group is not None:
+                info = describe_member(group, names[i], rows[i].get('Label', ''))
+                _write_group(rows[i], group, info)
+                _mark_modified(rows[i], now)
+
+    data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED] = now
+    data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED_BY] = 'group'
+    return data, warnings
 
 
-def print_summary(detection, rows):
-    print('Detected groups (sorted by score):')
-    for g in detection.groups:
-        members = [rows[i][0] for i in g.member_indices]
-        print('')
-        print('  Group %-14s type=%-12s members=%d weighted=%-5s score=%.2f'
-              % (g.base, g.type, g.member_count, '%g' % g.weighted_size, g.score))
-        print('    name  prefix=%r suffix=%r iterative=%s leakage=%d'
-              % (g.prefix, g.suffix, g.iterative_kind, g.leakage))
-        print('    label prefix=%d chars suffix=%d chars'
-              % (len(g.label_common_prefix), len(g.label_common_suffix)))
-        b = g.breakdown
-        print('    breakdown count=%.2f name=%.2f numeric=%.2f fixed=%.2f midlen=%.2f '
-              'mixed=%.2f label=%.2f reach=%.2f'
-              % (b['count'], b['name'], b['numeric'], b['fixed'], b['midlen'],
-                 b['mixed'], b['label'], b['reach']))
-        print('    rows: ' + ', '.join(members))
-    singletons = [rows[i][0] for i, gi in enumerate(detection.assignment) if gi is None]
-    print('')
-    print('Singletons (not grouped): ' + ', '.join(singletons))
+def print_summary(data):
+    rows = data.variables
+    grouped = [r for r in rows if _is_filled(r)]
+    singletons = [r for r in rows if not _is_filled(r)]
+    print('Variables: %d total, %d grouped, %d ungrouped'
+          % (len(rows), len(grouped), len(singletons)))
+    groups = {}
+    for r in grouped:
+        groups.setdefault(r['Group'], []).append(r['Variable name'])
+    for gname, members in groups.items():
+        print('  Group %-14s members=%d: %s'
+              % (gname, len(members), ', '.join(members)))
+    if singletons:
+        print('  Singletons (not grouped): '
+              + ', '.join(r['Variable name'] for r in singletons))
 
 
 def entry_point(*argcs, **kwargs):
     parser = argparse.ArgumentParser(
-        description="Group flat variable names into hierarchical groups",
+        description="Fill grouping columns in the conversion map",
         prog='group',
     )
     parser.add_argument(
-        '--input',
+        '--map',
         type=str,
         required=True,
-        help='Input CSV with name/label/type columns',
-    )
-    parser.add_argument(
-        '--output',
-        type=str,
-        help='Output CSV (default: INPUT with a .grouped.csv suffix)',
+        help='Conversion map .xlsx file (updated in place)',
     )
     args, _ = parser.parse_known_args()
 
-    in_path = args.input
-    out_path = args.output
-    if not out_path:
-        out_path = in_path.rsplit('.', 1)[0] + '.grouped.csv'
+    map_path = args.map
+    data = xlsx_io.load_map(map_path) if os.path.exists(map_path) else map_core.new_map()
+    data, warnings = run_grouping(data)
 
-    rows, name_key, label_key, type_key = read_csv(in_path)
-    detection = detect_groups(rows)
+    for msg, indices in warnings:
+        print(f'{STDOUT_COLOR_RED}Warning: {msg}{STDOUT_COLOR_RESET}', file=sys.stderr)
+        for i in indices:
+            data.variables[i]['Issues'] = _append_issue(data.variables[i]['Issues'], msg)
 
-    fieldnames = [name_key, label_key, type_key, 'Weight'] + OUTPUT_COLS
-    with open(out_path, 'w', newline='', encoding='utf-8') as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction='ignore')
-        writer.writeheader()
-        for i, (name, label, typ, weight) in enumerate(rows):
-            gi = detection.assignment[i]
-            group = detection.groups[gi] if gi is not None else None
-            info = describe_member(group, name, label) if group is not None else None
-            row = {name_key: name, label_key: label, type_key: typ, 'Weight': '%g' % weight}
-            row.update(build_output_row(name, label, group, info))
-            writer.writerow(row)
-
-    print_summary(detection, rows)
-    print('')
-    print(f'{STDOUT_COLOR_GREEN}saving as "{out_path}"{STDOUT_COLOR_RESET}')
+    xlsx_io.save_map(map_path, data)
+    print_summary(data)
+    print(f'{STDOUT_COLOR_GREEN}updated map "{map_path}"{STDOUT_COLOR_RESET}')
     return 0
 
 

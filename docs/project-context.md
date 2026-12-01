@@ -7,19 +7,27 @@ SPSS files. The shipped programs are:
 
 - `group` — groups flat variable names into hierarchical groups.
 - `spss_read_vars` — reads variable metadata (name/label/type) from an SPSS `.sav`
-  file into a CSV suitable for `group`.
+  file into the conversion map.
+
+Both programs read/write a single shared `.xlsx` "conversion map" (passed via
+`--map`), with two sheets: `overview` (source file name/path + last-update time) and
+`variables` (one row per variable + grouping + tracking columns).
 
 ## Architecture
 
 - `src/` — the bundled Python package (single-file bundle via `pinliner`).
   - `src/launcher.py` — universal dispatcher (`--program <name>`).
-  - `src/grouping/grouping_core.py` — pure computation (no CSV, no CLI).
+  - `src/grouping/grouping_core.py` — pure computation (no xlsx, no CLI), plus
+    `fit_group`/`group_from_columns` for extending an already-filled group.
   - `src/program_group_variables.py` — CLI entry point for the `group` program.
   - `src/type_string/spss_type_string.py` — pure module:
     `type_string(format_spec, measure=None)`, the single place where the `Type` column
     wording is defined.
   - `src/program_spss_read_vars.py` — CLI entry point for the `spss_read_vars` program;
-    reads `.sav` metadata with `pyreadstat` and writes the CSV.
+    reads `.sav` metadata with `pyreadstat` and merges it into the map.
+  - `src/map/map_core.py` — pure conversion-map data model + `merge_orders` (position-
+    preserving merge of SPSS order vs existing rows).
+  - `src/map/xlsx_io.py` — `openpyxl`-backed map read/write (lazy import).
 - `src/lib/` — external submodules/tools, **not** bundled (`MDD-read-py`,
   `RawSPSSConvert.dms`).
 - `src_dev_build/lib/pinliner` — vendored pinliner fork (git submodule) used by the build.
@@ -30,17 +38,19 @@ SPSS files. The shipped programs are:
 
 - The `group` bundle excludes `src/lib/` by not giving `src/lib/` an `__init__.py`, so
   pinliner skips the whole directory (the `MDD-read-py` submodule is a separate tool).
-- `spss_read_vars` reads `.sav` files with the third-party `pyreadstat` package (declared
-  in `requirements.txt`). It is imported **lazily** inside
-  `src/program_spss_read_vars.read_metadata`, so the bundle still builds and runs
-  `group`/`done`/`test` without it; running `spss_read_vars` without `pyreadstat` raises
-  a readable `ImportError` with install instructions.
+- `spss_read_vars` reads `.sav` files with the third-party `pyreadstat` package, and the
+  map is read/written with `openpyxl`; both are imported **lazily** so the bundle still
+  builds and runs `group`/`done`/`test` without them. Running a program without its
+  optional dependency raises a readable `ImportError` with install instructions.
 - `spss_read_vars` reads with `output_format="dict"` so it needs only `pyreadstat`
   (+ its transitive `numpy`/`narwhals`) and not `pandas`.
 - The `Type` column wording lives in one place:
   `src/type_string/spss_type_string._TYPE_WORDING` (mapping category → string).
-  `spss_read_vars` never formats types itself; it calls
-  `spss_type_string.type_string`.
+- The conversion map is the single source of truth; it is updated **in place** and
+  nothing is removed. `Status` is `new`/`current`/`historic`; "unfilled" means an empty
+  `Group` cell (the `group` program fills only those). Timestamps are TZ-aware ISO
+  strings. Order merge: current-SPSS rows keep SPSS order; historic rows are slotted
+  next to their old neighbours (anchor-based, no LCS needed because names are unique).
 
 ## Roadmap / open questions
 
@@ -49,4 +59,8 @@ SPSS files. The shipped programs are:
 - The legacy SPSS `dmsrun` conversion (`run_spss_convert.bat` / `RawSPSSConvert.dms`)
   remains separate from the pinliner bundle; `spss_read_vars` covers the simpler
   read-variable-metadata case but not the full raw-conversion flow.
+- Extending an existing group to a new row copies the group's stored aggregate columns
+  (`Group size`/`Group members`/`Group score`) verbatim, so those counts are not
+  recomputed for the added member. Revisit if per-group aggregate accuracy is needed.
+
 

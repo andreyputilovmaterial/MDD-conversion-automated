@@ -5,6 +5,10 @@
 # imported lazily, so the `group` program still runs without it.
 pyreadstat>=1.3.8
 
+# Reads/writes the conversion map (.xlsx) for both `spss_read_vars` and `group`.
+# Imported lazily (like pyreadstat), so the pinliner bundle still builds without it.
+openpyxl>=3.1
+
 # Notes on pyreadstat's own dependencies (installed automatically by pip, so
 # they do NOT need to be listed above):
 #
