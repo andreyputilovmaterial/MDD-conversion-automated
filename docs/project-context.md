@@ -51,6 +51,17 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   `Group` cell (the `group` program fills only those). Timestamps are TZ-aware ISO
   strings. Order merge: current-SPSS rows keep SPSS order; historic rows are slotted
   next to their old neighbours (anchor-based, no LCS needed because names are unique).
+- `grouping_core` scores a candidate with a single statistical signal (no hardcoded
+  minimum lengths): `evidence = log1p(n) * similarity * uniqueness`, where `n` is the
+  weighted member count, `similarity = (common prefix+suffix length) / avg name length`
+  (cohesion), and `uniqueness = log(total / prefix_support)` is the inverse-document-
+  frequency of the common *prefix* (distinctiveness of the anchor). The log-count makes
+  huge but incohesive sets unable to swamp small tight ones. A one-letter prefix
+  (`D`/`Q`/`C`/`S`) stays possible but weak: it is not unique (low IDF) and leaves the
+  members mostly dissimilar. Numeric/fixed-index bonuses and the mixed-iterative
+  penalty are scaled by `similarity` so they cannot rescue a weak anchor. This replaces
+  the earlier hardcoded `MIN_PREFIX`/`MIN_COMMON`/`MIN_RATIO` gates and the removed
+  `W_MIDLEN` reward for long iterative parts.
 - `xlsx_io.save_map` applies a fixed visual layout on every save: overview columns
   `Key`/`Value` = 27.86/102.86 wide with a 1.5x bold header row; variables columns
   name/label/type/weight/group = 32.14/40.00/13.57/8.71/17.86 wide with a 1.5x bold

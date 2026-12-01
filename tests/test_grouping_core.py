@@ -1,0 +1,68 @@
+import string
+
+from src.grouping import grouping_core
+
+
+def _unrelated(count):
+    """Build names that share no common prefix of length >= 2.
+
+    Distinctiveness is measured against the whole dataset, so a realistic
+    group must be rare relative to the other names. These filler names have a
+    unique two-character leading pair, so they never form groups themselves.
+    """
+    alphabet = string.ascii_uppercase + string.digits  # 36 symbols
+    names = []
+    for i in range(count):
+        names.append('%c%c_%d' % (alphabet[i // 36], alphabet[i % 36], i))
+    return names
+
+
+def _group_by_name(names, labels=None):
+    labels = labels or [''] * len(names)
+    rows = [(n, l, 'text') for n, l in zip(names, labels)]
+    det = grouping_core.detect_groups(rows)
+    result = {}
+    for i, gi in enumerate(det.assignment):
+        result[names[i]] = det.groups[gi].base if gi is not None else None
+    return result
+
+
+def test_single_letter_prefix_is_not_grouped():
+    # COMP and CensusRegion share only a one-letter "C" prefix.
+    names = _unrelated(200) + ['COMP', 'CensusRegion']
+    groups = _group_by_name(names)
+    assert groups['COMP'] is None
+    assert groups['CensusRegion'] is None
+
+
+def test_d_prefix_is_not_grouped():
+    # A one-letter "D" prefix must not pull derived variables together.
+    names = _unrelated(200) + ['DV_Month', 'DV_Quarter', 'DV_Age', 'DV_IncomeNets']
+    groups = _group_by_name(names)
+    for n in ['DV_Month', 'DV_Quarter', 'DV_Age', 'DV_IncomeNets']:
+        assert groups[n] is None
+
+
+def test_single_letter_q_prefix_is_not_grouped():
+    # Two different questions that share only a "Q" prefix stay ungrouped.
+    names = _unrelated(200) + ['Q10_FirstAd', 'Q83_DecisionMaker']
+    groups = _group_by_name(names)
+    assert groups['Q10_FirstAd'] is None
+    assert groups['Q83_DecisionMaker'] is None
+
+
+def test_strong_alphabetic_stem_still_groups():
+    # Rows sharing a real multi-character stem group together.
+    names = _unrelated(200) + [
+        'ColorPreference_Red', 'ColorPreference_Blue', 'ColorPreference_Green']
+    groups = _group_by_name(names)
+    assert groups['ColorPreference_Red'] == 'ColorPreference'
+    assert groups['ColorPreference_Blue'] == 'ColorPreference'
+    assert groups['ColorPreference_Green'] == 'ColorPreference'
+
+
+def test_meaningful_numeric_group_still_groups():
+    names = _unrelated(200) + ['DataCollection_001', 'DataCollection_002']
+    groups = _group_by_name(names)
+    assert groups['DataCollection_001'] == 'DataCollection'
+    assert groups['DataCollection_002'] == 'DataCollection'

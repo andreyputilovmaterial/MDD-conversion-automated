@@ -16,23 +16,24 @@ and returns a Detection with:
 describe_member(group, name, label) returns a MemberInfo for one member.
 """
 
+import math
 from collections import defaultdict
 from dataclasses import dataclass
 
 # ---- Tunable scoring weights ----
-W_COUNT = 1.0     # per weighted member
-W_PREFIX = 2.0    # per char of common name prefix
-W_SUFFIX = 2.0    # per char of common name suffix
-W_RATIO = 1.0     # per unit of (common length / name length)
+# The core signal is statistical: a group scores high when its members share a
+# common prefix/suffix that is both *cohesive* (covers a large fraction of each
+# name) and *distinctive* (rare across the whole dataset). A one-letter prefix
+# is therefore still possible, but it stays weak because it is not unique and
+# leaves the members mostly dissimilar. There are no hardcoded minimum lengths.
 W_NUMERIC = 3.0   # iterative part is purely numeric
 W_FIXED = 2.0     # numeric and zero-padded (fixed width)
-W_MIDLEN = 1.0    # per extra char of iterative length (single char -> 0)
 W_MIXED = 2.0     # penalty when iterative part mixes char classes
 W_LABEL = 0.05    # per char of common label part (weak)
 LABEL_CAP = 3.0   # cap on the label contribution
 W_REACH = 0.2     # penalty per leaked row (matches pattern, different Type)
 
-SCORE_THRESHOLD = 6.0
+SCORE_THRESHOLD = 4.0
 MIN_MEMBERS = 2
 GV_PREFIX = ".gv"  # MDD grid-variable prefix for the reconstructed suffix
 
@@ -138,7 +139,7 @@ def _normalize(row):
     raise ValueError('row must be a (name, label, type[, weight]) tuple: %r' % (row,))
 
 
-def _score_candidate(pkey, skey, rows, leakage):
+def _score_candidate(pkey, skey, rows, support, prefix_support, total):
     weights = [r['weight'] for r in rows]
     n = sum(weights)
     k = len(rows)
@@ -146,7 +147,16 @@ def _score_candidate(pkey, skey, rows, leakage):
     cp = sum(len(v) for _k, v in pkey)
     cs = sum(len(v) for _k, v in skey)
     name_len = sum(sum(len(v) for _k, v in r['name_atoms']) for r in rows) / k
-    common_ratio = (cp + cs) / name_len if name_len else 0.0
+    common = cp + cs
+    similarity = common / name_len if name_len else 0.0
+    # Distinctiveness of the *anchor* (the common prefix). It is the inverse-
+    # document-frequency of the prefix: 0 when every name shares it and growing
+    # as it becomes rarer, so a generic one-letter prefix ("D", "Q", "S") is
+    # weak while a specific stem ("S7_Ethnicity_") is strong. The suffix still
+    # contributes through `similarity` (it is part of the shared name), but a
+    # weak prefix cannot be rescued by a long suffix.
+    uniqueness = math.log(total / prefix_support) if prefix_support > 0 else 0.0
+    leakage = support - k
 
     middles = []
     for r in rows:
@@ -157,15 +167,12 @@ def _score_candidate(pkey, skey, rows, leakage):
 
     all_digit = all(a[0] == 'digit' for mid in middles for a in mid)
     all_letter = all(a[0] == 'letter' for mid in middles for a in mid)
-    mid_strs = [atoms_to_str(mid) for mid in middles]
-    mid_lens = [len(ms) for ms in mid_strs]
+    mid_lens = [len(atoms_to_str(mid)) for mid in middles]
     fixed = all_digit and len(set(mid_lens)) == 1
-    mid_len = sum(mid_lens) / len(mid_lens)
 
     is_clean = all_digit or all_letter
-    numeric_bonus = W_NUMERIC if all_digit else 0.0
-    fixed_bonus = W_FIXED if fixed else 0.0
-    midlen_score = W_MIDLEN * max(0.0, mid_len - 1.0) if is_clean else 0.0
+    numeric_bonus = W_NUMERIC * similarity if all_digit else 0.0
+    fixed_bonus = W_FIXED * similarity if fixed else 0.0
     mixed_penalty = 0.0 if is_clean else W_MIXED
 
     labels = [r['label'] for r in rows]
@@ -175,10 +182,11 @@ def _score_candidate(pkey, skey, rows, leakage):
 
     reach_penalty = W_REACH * leakage
 
-    count_score = W_COUNT * n
-    name_score = W_PREFIX * cp + W_SUFFIX * cs + W_RATIO * common_ratio
-    score = (count_score + name_score + numeric_bonus + fixed_bonus
-             + midlen_score + label_score - mixed_penalty - reach_penalty)
+    # Cohesion x distinctiveness x support. The support term is sub-linear
+    # (log-count) so a huge but incohesive set cannot swamp a small, tight one.
+    evidence = math.log1p(n) * similarity * uniqueness
+    score = (evidence + numeric_bonus + fixed_bonus + label_score
+             - mixed_penalty - reach_penalty)
 
     if all_digit and fixed:
         kind = 'numeric-fixed'
@@ -190,17 +198,18 @@ def _score_candidate(pkey, skey, rows, leakage):
         kind = 'mixed'
 
     details = dict(
-        count_score=count_score, name_score=name_score,
-        numeric_bonus=numeric_bonus, fixed_bonus=fixed_bonus,
-        midlen_score=midlen_score, mixed_penalty=mixed_penalty,
+        evidence=evidence, numeric_bonus=numeric_bonus, fixed_bonus=fixed_bonus,
+        mixed_penalty=mixed_penalty,
         label_score=label_score, reach_penalty=reach_penalty,
         score=score, cp=cp, cs=cs, lcp=lcp, lcs=lcs, n=n, k=k,
+        similarity=similarity, uniqueness=uniqueness,
         kind=kind, prefix=atoms_to_str(pkey), suffix=atoms_to_str(skey),
     )
     return score, details
 
 
 def _build_candidates(internal, rows_by_id):
+    total = len(internal)
     by_pattern = defaultdict(list)
     by_pattern_type = defaultdict(list)
     for r in internal:
@@ -228,8 +237,11 @@ def _build_candidates(internal, rows_by_id):
         if len(middles) < 2:
             continue
         group_rows = [rows_by_id[i] for i in ids]
-        leakage = len(by_pattern[(pkey, skey)]) - len(ids)
-        score, details = _score_candidate(pkey, skey, group_rows, leakage)
+        support = len(by_pattern[(pkey, skey)])
+        prefix_support = len(by_pattern[(pkey, ())])
+        score, details = _score_candidate(pkey, skey, group_rows, support,
+                                          prefix_support, total)
+        leakage = support - len(ids)
         details.update(pkey=pkey, skey=skey, type=typ, ids=ids, leakage=leakage)
         candidates.append(details)
     return candidates
@@ -283,9 +295,8 @@ def detect_groups(rows):
             label_common_suffix=label_common_suffix,
             member_indices=tuple(c['ids']),
             breakdown=dict(
-                count=c['count_score'], name=c['name_score'],
-                numeric=c['numeric_bonus'], fixed=c['fixed_bonus'],
-                midlen=c['midlen_score'], mixed=c['mixed_penalty'],
+                evidence=c['evidence'], numeric=c['numeric_bonus'],
+                fixed=c['fixed_bonus'], mixed=c['mixed_penalty'],
                 label=c['label_score'], reach=c['reach_penalty'],
             ),
         ))
