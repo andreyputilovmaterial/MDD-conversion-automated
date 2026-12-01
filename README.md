@@ -15,7 +15,8 @@ Both programs read and write the **same** `.xlsx` file, called the *conversion m
 - `overview` — basic info: the source `.sav` file name, its fully resolved path, and
   the time the map was last updated.
 - `variables` — one row per variable, with identity columns (`Variable name`,
-  `Label`, `Type`, `Weight`), grouping columns, and tracking columns
+  `Label`, `Type`, `Weight`), grouping columns (`Group`, `Group type`,
+  `Group size`, …), and tracking columns
   (`Status`, `First discovered`, `First modified`, `Issues`).
 
 The map is updated **in place** (nothing is removed). New variables are inserted at

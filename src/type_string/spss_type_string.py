@@ -79,10 +79,10 @@ _CODE_LABEL_SEP = '='
 # collapses the various flag label texts ("Yes"/"No", "True"/"False", a bare
 # "1=Checked", ...) into one stable string, sacrificing the "different labels ->
 # different string" uniqueness for these specific flag cases.
-_CATFLAG_TYPE = 'numeric-code-catflag'
+CATFLAG_TYPE = 'numeric-code-catflag'
 
 
-def _encode_token(text):
+def encode_token(text):
     """Encode one code/label so it is whitespace-free and lossless."""
     text = str(text)
     out = []
@@ -96,8 +96,8 @@ def _encode_token(text):
     return ''.join(out)
 
 
-def _decode_token(text):
-    """Reverse :func:`_encode_token`."""
+def decode_token(text):
+    """Reverse :func:`encode_token`."""
     out = []
     i = 0
     n = len(text)
@@ -132,11 +132,11 @@ def _encode_code(code):
     if _is_numeric_code(code):
         # Digits/sign/dot/exponent only: no reserved characters to escape.
         return str(code)
-    return _encode_token(code)
+    return encode_token(code)
 
 
 def _decode_code(code_s):
-    s = _decode_token(code_s)
+    s = decode_token(code_s)
     try:
         return int(s)
     except ValueError:
@@ -158,7 +158,7 @@ def _sort_key(code):
 def _serialize_value_labels(value_labels):
     items = sorted(value_labels.items(), key=lambda kv: _sort_key(kv[0]))
     return _CODES_SEP.join(
-        '%s%s%s' % (_encode_code(code), _CODE_LABEL_SEP, _encode_token(label))
+        '%s%s%s' % (_encode_code(code), _CODE_LABEL_SEP, encode_token(label))
         for code, label in items
     )
 
@@ -224,7 +224,7 @@ def type_string(format_spec, measure=None, value_labels=None):
     wording = _TYPE_WORDING[category]
     if value_labels:
         if category == 'numeric' and _is_catflag(value_labels):
-            wording = _CATFLAG_TYPE
+            wording = CATFLAG_TYPE
         else:
             wording += _CODES_MARKER + _serialize_value_labels(value_labels)
     return wording
@@ -250,5 +250,5 @@ def parse_type_string(type_str):
             code_s, sep, label_s = pair.partition(_CODE_LABEL_SEP)
             if not sep:
                 continue
-            value_labels[_decode_code(code_s)] = _decode_token(label_s)
+            value_labels[_decode_code(code_s)] = decode_token(label_s)
     return base, value_labels

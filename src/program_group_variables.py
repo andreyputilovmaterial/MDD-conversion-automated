@@ -27,6 +27,7 @@ if __package__:
     from .grouping.grouping_core import (
         detect_groups, describe_member, fit_group, group_from_columns,
     )
+    from .type_string.group_type_string import group_type_string
     from .map import map_core
     from .map import xlsx_io
 else:
@@ -34,6 +35,7 @@ else:
     from grouping.grouping_core import (
         detect_groups, describe_member, fit_group, group_from_columns,
     )
+    from type_string.group_type_string import group_type_string
     from map import map_core
     from map import xlsx_io
 
@@ -124,6 +126,32 @@ def _collect_existing_groups(rows):
     return groups
 
 
+def _assign_group_types(rows):
+    """Post-step: derive the ``Group type`` string for every grouped row.
+
+    Group names are already assigned at this point. The group type is a pure
+    function of each group's member ``Type`` strings and ``Name iterative part``
+    values, so it is computed once per group over the final membership and
+    written to every member row (rows without a group keep an empty value).
+    """
+    groups = {}
+    for row in rows:
+        name = (row.get('Group') or '').strip()
+        if not name:
+            continue
+        g = groups.setdefault(name, {'types': [], 'parts': []})
+        g['types'].append(row.get('Type', ''))
+        g['parts'].append((row.get('Name iterative part') or '').strip())
+
+    for row in rows:
+        name = (row.get('Group') or '').strip()
+        if not name:
+            row['Group type'] = ''
+            continue
+        g = groups[name]
+        row['Group type'] = group_type_string(g['types'], g['parts'])
+
+
 def run_grouping(data, now=None):
     """Fill grouping columns for unfilled rows; return ``(data, warnings)``.
 
@@ -145,6 +173,7 @@ def run_grouping(data, now=None):
                 info = describe_member(group, names[i], row.get('Label', ''))
                 _write_group(row, group, info)
                 _mark_modified(row, now)
+        _assign_group_types(rows)
         data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED] = now
         data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED_BY] = 'group'
         return data, warnings
@@ -199,6 +228,7 @@ def run_grouping(data, now=None):
                 _write_group(rows[i], group, info)
                 _mark_modified(rows[i], now)
 
+    _assign_group_types(rows)
     data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED] = now
     data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED_BY] = 'group'
     return data, warnings

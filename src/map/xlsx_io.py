@@ -116,7 +116,7 @@ def _apply_overview_formatting(ws, openpyxl):
 def _apply_variables_formatting(ws, openpyxl):
     """Apply column widths, header height, bold header and grey computed columns.
 
-    The columns after ``Group`` (from ``Group size`` on) hold computed values, so
+    The columns after ``Group`` (from ``Group type`` on) hold computed values, so
     their text is drawn in grey on both the header and every data cell (no
     background fill).
     """

@@ -20,7 +20,7 @@ from datetime import datetime
 # columns by *name*, but this order is what gets written to the file.
 VARIABLES_COLS = [
     'Variable name', 'Label', 'Type', 'Weight',
-    'Group', 'Group size', 'Group members', 'Group score',
+    'Group', 'Group type', 'Group size', 'Group members', 'Group score',
     'Name common prefix', 'Name common suffix', 'Name iterative part',
     'Name iterative kind',
     'Label common prefix', 'Label common suffix', 'Label iterative part',

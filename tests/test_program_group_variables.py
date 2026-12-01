@@ -38,6 +38,49 @@ def test_run_grouping_fresh_groups_everything():
     assert data.variables[0]['First discovered'] == T0
 
 
+def test_run_grouping_sets_grid_group_type():
+    data = map_core.new_map()
+    data.variables = [
+        map_core.empty_variables_row('DataCollection_001', 'A', 'numeric'),
+        map_core.empty_variables_row('DataCollection_002', 'B', 'numeric'),
+        map_core.empty_variables_row('RespondentID', 'ID', 'text'),
+    ]
+    data, warnings = pgroup.run_grouping(data, now=T0)
+    assert warnings == []
+    assert data.variables[0]['Group type'] == 'grid-001,002'
+    assert data.variables[1]['Group type'] == 'grid-001,002'
+    assert data.variables[2]['Group type'] == ''  # singleton
+
+
+def test_run_grouping_sets_multi_punch_group_type():
+    data = map_core.new_map()
+    data.variables = [
+        map_core.empty_variables_row('CheckAll_1', 'A', 'numeric-code-catflag'),
+        map_core.empty_variables_row('CheckAll_2', 'B', 'numeric-code-catflag'),
+    ]
+    data, warnings = pgroup.run_grouping(data, now=T0)
+    assert warnings == []
+    assert data.variables[0]['Group'] == 'CheckAll'
+    assert data.variables[0]['Group type'] == 'multi-punch-1,2'
+    assert data.variables[1]['Group type'] == 'multi-punch-1,2'
+
+
+def test_run_grouping_sets_block_group_type_for_mixed_existing_group():
+    data = map_core.new_map()
+    data.variables = [
+        _filled_row('X_1', 'X', 'X_'),
+        _filled_row('X_2', 'X', 'X_'),
+    ]
+    data.variables[0]['Type'] = 'numeric'
+    data.variables[0]['Name iterative part'] = '1'
+    data.variables[1]['Type'] = 'text'
+    data.variables[1]['Name iterative part'] = '2'
+    data, warnings = pgroup.run_grouping(data, now=T0)
+    assert warnings == []
+    assert data.variables[0]['Group type'] == 'block-1,2'
+    assert data.variables[1]['Group type'] == 'block-1,2'
+
+
 def test_run_grouping_partial_extends_existing_group():
     data = map_core.new_map()
     data.variables = [

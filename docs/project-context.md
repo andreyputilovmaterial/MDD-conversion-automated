@@ -23,6 +23,10 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   - `src/type_string/spss_type_string.py` — pure module:
     `type_string(format_spec, measure=None)`, the single place where the `Type` column
     wording is defined.
+  - `src/type_string/group_type_string.py` — pure module:
+    `group_type_string(member_types, member_iterative_parts)` +
+    `parse_group_type_string`, the single place where the `Group type` column wording
+    is defined.
   - `src/program_spss_read_vars.py` — CLI entry point for the `spss_read_vars` program;
     reads `.sav` metadata with `pyreadstat` and merges it into the map.
   - `src/map/map_core.py` — pure conversion-map data model + `merge_orders` (position-
@@ -62,6 +66,15 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   or `0`+`1` = `1/0`) gets the fixed wording `numeric-code-catflag` instead of the
   generic `numeric-codes-...` slug. This deliberately collapses the various flag
   label texts into one string (an intentional exception to the uniqueness rule).
+- The `Group type` column is derived **after** group names are assigned (a post
+  step in `run_grouping`), and its wording lives in
+  `src/type_string/group_type_string.py`. It mirrors the variable `Type` slug: a
+  base wording (`multi-punch` when every member is `numeric-code-catflag`,
+  `grid` when all members share one `Type`, `block` when they mix) followed by
+  `-` and a lossless, comma-separated slug of every `Name iterative part` value
+  in the group (e.g. `grid-001,002,003`, `multi-punch-1,2`). `block` is not
+  reachable today (grouping only ever groups rows of one `Type`) but the code
+  already handles it for the planned configurable mixed-type grouping.
 - The conversion map is the single source of truth; it is updated **in place** and
   nothing is removed. `Status` is `new`/`current`/`historic`; "unfilled" means an empty
   `Group` cell (the `group` program fills only those). Timestamps are TZ-aware ISO

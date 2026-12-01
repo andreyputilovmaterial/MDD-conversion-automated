@@ -18,10 +18,12 @@ their SPSS position and variables absent from the current file are marked `histo
 The merge/ordering logic lives in `src/map/map_core.merge_orders`.
 
 `group` reads the map's `variables` sheet, runs `src/grouping/grouping_core.detect_groups`,
-and writes the grouping columns back. On a fresh map it groups every row; on a
-partially filled map it only fills the unfilled rows (extending existing groups where
-a new row clearly fits). Existing groups with no detectable common prefix/suffix are
-reported as red console warnings and recorded in the `Issues` column.
+writes the grouping columns back, and then derives the `Group type` string
+(`src/type_string/group_type_string.py`) for every grouped row. On a fresh map it
+groups every row; on a partially filled map it only fills the unfilled rows
+(extending existing groups where a new row clearly fits). Existing groups with no
+detectable common prefix/suffix are reported as red console warnings and recorded in
+the `Issues` column.
 
 ## Module layout
 
@@ -32,6 +34,8 @@ reported as red console warnings and recorded in the `Issues` column.
 - `src/type_string/spss_type_string.py` — the `Type` column wording, including the
   value-label codes appended as a whitespace-free, lossless slug
   (e.g. `numeric-codes-1=Male,2=Female`).
+- `src/type_string/group_type_string.py` — the `Group type` column wording, mirroring
+  the variable `Type` slug (e.g. `grid-001,002,…`, `multi-punch-1,2`, `block-…`).
 
 ## Submodules (`.gitmodules`)
 
