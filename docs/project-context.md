@@ -94,6 +94,13 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   `W_REACH * evidence * (leakage / support)` -- scaled to the evidence and to the
   leakage fraction (not a fixed per-row charge) -- so a large but type-mixed family
   (e.g. QA1 raw items vs. derived nets) is only mildly discounted.
+- Group names are unique per (common prefix, common suffix): ``Group``/``base`` is
+  ``strip_trailing_separators(prefix) + suffix`` (``group_base``), so two patterns
+  that share a prefix but differ in suffix (e.g. ``QA1_Nets_*_000`` vs
+  ``QA1_Nets_*_001``) stay distinct groups instead of collapsing into one name.
+- ``detect_groups`` raises a ``ValueError`` on duplicate variable names (an
+  integrity error), because a group of identical names would have no unique
+  iterative part.
 - `xlsx_io.save_map` applies a fixed visual layout on every save: overview columns
   `Key`/`Value` = 27.86/102.86 wide with a 1.5x bold header row; variables columns
   name/label/type/weight/group = 32.14/40.00/13.57/8.71/28.57 wide with a 1.5x bold

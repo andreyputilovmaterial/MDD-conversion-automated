@@ -1,5 +1,7 @@
 import string
 
+import pytest
+
 from src.grouping import grouping_core
 
 
@@ -82,3 +84,46 @@ def test_type_mixed_family_still_groups():
         result[rows[i][0]] = det.groups[gi].base if gi is not None else None
     for n in names:
         assert result[n] == 'QA1'
+
+
+def test_group_name_includes_suffix():
+    # A constant trailing part stays in the group name, so the group keeps the
+    # suffix (not just the stripped prefix).
+    names = _unrelated(200) + [
+        'M5_001_001', 'M5_002_001', 'M5_003_001',
+    ]
+    groups = _group_by_name(names)
+    assert groups['M5_001_001'] == 'M5_001'
+    assert groups['M5_002_001'] == 'M5_001'
+    assert groups['M5_003_001'] == 'M5_001'
+
+
+def test_suffix_differentiated_groups_get_distinct_names():
+    # Two grids that share a prefix but differ only in their constant suffix
+    # must become two differently-named groups, each with a unique iterative
+    # part and an identical common prefix+suffix across its members.
+    brands = ['%03d' % i for i in range(1, 13)]   # 12 brands
+    nets = ['001', '002']
+    grid = ['M5_%s_%s' % (b, n) for b in brands for n in nets]
+    names = _unrelated(200) + grid
+    rows = [(n, '', 'text') for n in names]
+    det = grouping_core.detect_groups(rows)
+
+    grid_groups = [g for g in det.groups if g.prefix == 'M5_']
+    assert len(grid_groups) == 2
+    assert {g.base for g in grid_groups} == {'M5_001', 'M5_002'}
+
+    for g in grid_groups:
+        mids = [grouping_core.describe_member(g, names[i], '').name_iterative
+                for i in g.member_indices]
+        assert len(mids) == len(set(mids))
+        for i in g.member_indices:
+            assert names[i].startswith(g.prefix)
+            assert names[i].endswith(g.suffix)
+
+
+def test_duplicate_variable_names_raise():
+    rows = [('Foo_001', '', 'text'), ('Foo_001', '', 'text'),
+            ('Foo_002', '', 'text')]
+    with pytest.raises(ValueError):
+        grouping_core.detect_groups(rows)

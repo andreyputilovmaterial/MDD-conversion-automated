@@ -13,6 +13,13 @@ and returns a Detection with:
     groups     : tuple[Group]      group-level metadata + member indices
     assignment : tuple[int|None]   group index (into groups) per input row
 
+The ``base`` of every group is a unique name built from both its common prefix
+and its common suffix (see :func:`group_base`), so two patterns that share a
+prefix but differ in suffix never collapse into one group.
+
+Duplicate variable names are an integrity error: :func:`detect_groups` raises a
+``ValueError`` because a group of identical names has no unique iterative part.
+
 describe_member(group, name, label) returns a MemberInfo for one member.
 """
 
@@ -129,6 +136,17 @@ def reconstruct_name(prefix, middle, suffix):
 
 def reconstruct_label(prefix, middle, suffix):
     return prefix + '{' + middle + '}' + suffix
+
+
+def group_base(prefix, suffix):
+    """Return the unique group name for a common prefix + suffix.
+
+    The group name keeps both parts: the prefix with trailing separators
+    stripped, followed by the raw suffix. Two patterns that share a prefix but
+    differ in suffix therefore stay distinct (e.g. ``QA1_Nets`` + ``_000`` and
+    ``QA1_Nets`` + ``_001`` become ``QA1_Nets_000`` / ``QA1_Nets_001``).
+    """
+    return strip_trailing_separators(prefix) + suffix
 
 
 def _normalize(row):
@@ -268,6 +286,18 @@ def _select_groups(candidates):
 def detect_groups(rows):
     """Group rows; return Detection. rows: iterable of (name, label, type[, weight])."""
     rows = [_normalize(r) for r in rows]
+
+    name_counts = defaultdict(int)
+    for name, _label, _typ, _weight in rows:
+        name_counts[name] += 1
+    duplicates = {n: c for n, c in name_counts.items() if c > 1}
+    if duplicates:
+        listing = ', '.join('%r (x%d)' % (n, c)
+                            for n, c in sorted(duplicates.items()))
+        raise ValueError(
+            'duplicate variable names are not allowed; each variable name must '
+            'be unique (data integrity error): %s' % listing)
+
     internal = []
     for i, (name, label, typ, weight) in enumerate(rows):
         internal.append(dict(id=i, name=name, label=label, type=typ,
@@ -283,7 +313,7 @@ def detect_groups(rows):
         label_common_suffix = (first['label'][len(first['label']) - c['lcs']:]
                                if c['lcs'] else '')
         groups.append(Group(
-            base=strip_trailing_separators(c['prefix']),
+            base=group_base(c['prefix'], c['suffix']),
             type=c['type'],
             prefix=c['prefix'],
             suffix=c['suffix'],
