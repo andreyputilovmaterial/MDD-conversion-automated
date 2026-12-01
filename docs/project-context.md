@@ -56,6 +56,11 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   name/label/type/weight/group = 32.14/40.00/13.57/8.71/17.86 wide with a 1.5x bold
   header; every computed column after `Group` is 13.57 wide with grey (`#888888`)
   text (no background fill) on both header and data cells.
+- CLI paths (`--map`, `--input`) are resolved to absolute paths with `os.path.abspath`
+  immediately at argument-parse time, so every logged path and the stored source path
+  is a full resolved path (never a bare `./xxx.xlsx`). Only the final success line is
+  green and it is worded `saving as "<absolute path>"`; the `Read N variables from …`
+  line is uncoloured.
 
 ## Roadmap / open questions
 

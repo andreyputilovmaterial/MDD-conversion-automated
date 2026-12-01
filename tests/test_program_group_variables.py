@@ -1,3 +1,4 @@
+import os
 import sys
 
 import src.program_group_variables as pgroup
@@ -82,3 +83,17 @@ def test_entry_point_writes_issues_to_map(tmp_path, monkeypatch):
     loaded = xlsx_io.load_map(str(path))
     assert 'Mystery' in loaded.variables[0]['Issues']
     assert 'Mystery' in loaded.variables[1]['Issues']
+
+
+def test_entry_point_prints_saving_as_with_absolute_path(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, 'argv', ['group', '--map', 'map.xlsx'])
+    pgroup.entry_point()
+
+    out = capsys.readouterr().out
+    expected_map = os.path.abspath('map.xlsx')
+
+    assert (f'{pgroup.STDOUT_COLOR_GREEN}saving as "{expected_map}"'
+            f'{pgroup.STDOUT_COLOR_RESET}') in out
+    loaded = xlsx_io.load_map(expected_map)
+    assert loaded.variables == []

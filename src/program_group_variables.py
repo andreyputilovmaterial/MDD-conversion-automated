@@ -234,7 +234,7 @@ def entry_point(*argcs, **kwargs):
     )
     args, _ = parser.parse_known_args()
 
-    map_path = args.map
+    map_path = os.path.abspath(args.map)
     data = xlsx_io.load_map(map_path) if os.path.exists(map_path) else map_core.new_map()
     data, warnings = run_grouping(data)
 
@@ -245,7 +245,7 @@ def entry_point(*argcs, **kwargs):
 
     xlsx_io.save_map(map_path, data)
     print_summary(data)
-    print(f'{STDOUT_COLOR_GREEN}updated map "{map_path}"{STDOUT_COLOR_RESET}')
+    print(f'{STDOUT_COLOR_GREEN}saving as "{map_path}"{STDOUT_COLOR_RESET}')
     return 0
 
 

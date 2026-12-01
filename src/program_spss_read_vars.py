@@ -167,21 +167,21 @@ def entry_point(*argcs, **kwargs):
     )
     args, _ = parser.parse_known_args()
 
-    in_path = args.input
-    map_path = args.map
+    in_path = os.path.abspath(args.input)
+    map_path = os.path.abspath(args.map)
 
     names, labels, formats, measures = read_metadata(in_path)
     rows = build_rows(names, labels, formats, measures)
 
-    source_path = os.path.abspath(in_path)
+    source_path = in_path
     source_name = os.path.basename(source_path)
 
     data = xlsx_io.load_map(map_path) if os.path.exists(map_path) else map_core.new_map()
     update_map_with_spss(data, rows, source_name, source_path)
     xlsx_io.save_map(map_path, data)
 
-    print(f'{STDOUT_COLOR_GREEN}Read {len(rows)} variables from "{in_path}"{STDOUT_COLOR_RESET}')
-    print(f'{STDOUT_COLOR_GREEN}updated map "{map_path}"{STDOUT_COLOR_RESET}')
+    print(f'Read {len(rows)} variables from "{in_path}"')
+    print(f'{STDOUT_COLOR_GREEN}saving as "{map_path}"{STDOUT_COLOR_RESET}')
     return 0
 
 

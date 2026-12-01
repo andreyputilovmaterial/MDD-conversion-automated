@@ -1,3 +1,4 @@
+import os
 import sys
 
 import src.program_spss_read_vars as spss_read_vars
@@ -142,3 +143,33 @@ def test_entry_point_writes_map(tmp_path, monkeypatch):
     assert loaded.variables[0]['Type'] == 'numeric'
     assert loaded.variables[1]['Type'] == 'text'
     assert loaded.overview[map_core.OVERVIEW_KEY_SOURCE_NAME] == 'x.sav'
+
+
+def test_entry_point_prints_absolute_paths_and_saving_as(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(
+        spss_read_vars,
+        'read_metadata',
+        lambda path: (
+            ['A'],
+            {'A': 'label A'},
+            {'A': 'F8.0'},
+            {},
+        ),
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, 'argv', ['spss_read_vars', '--input', 'x.sav', '--map', 'map.xlsx'])
+    spss_read_vars.entry_point()
+
+    out = capsys.readouterr().out
+    expected_in = os.path.abspath('x.sav')
+    expected_map = os.path.abspath('map.xlsx')
+
+    # The "read N variables" line is not colored, and shows the resolved input path.
+    assert f'Read 1 variables from "{expected_in}"' in out
+    assert 'Read 1 variables from "\x1b[' not in out
+    # The final success line is green, says "saving as", and shows the resolved map path.
+    assert (f'{spss_read_vars.STDOUT_COLOR_GREEN}saving as "{expected_map}"'
+            f'{spss_read_vars.STDOUT_COLOR_RESET}') in out
+
+    loaded = xlsx_io.load_map(expected_map)
+    assert loaded.overview[map_core.OVERVIEW_KEY_SOURCE_PATH] == expected_in
