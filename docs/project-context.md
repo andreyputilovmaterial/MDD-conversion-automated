@@ -95,7 +95,8 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   `Key`/`Value` = 27.86/102.86 wide with a 1.5x bold header row; variables columns
   name/label/type/weight/group = 32.14/40.00/13.57/8.71/28.57 wide with a 1.5x bold
   header; every computed column after `Group` is 13.57 wide with grey (`#888888`)
-  text (no background fill) on both header and data cells.
+  text (no background fill) on both header and data cells. The `variables` header
+  row is also frozen (`freeze_panes = 'A2'`) so it stays visible when scrolling.
 - CLI paths (`--map`, `--input`) are resolved to absolute paths with `os.path.abspath`
   immediately at argument-parse time, so every logged path and the stored source path
   is a full resolved path (never a bare `./xxx.xlsx`). Only the final success line is

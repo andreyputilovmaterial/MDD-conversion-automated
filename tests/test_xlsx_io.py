@@ -71,6 +71,7 @@ def test_save_map_applies_formatting(tmp_path):
         assert ws.column_dimensions[letter].width == 13.57
 
     assert ws.row_dimensions[1].height == 22.5
+    assert ws.freeze_panes == 'A2'
 
     # Header: editable columns (A-E) are bold; computed columns (F+) are bold
     # with grey text and no background fill.

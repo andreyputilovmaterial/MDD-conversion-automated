@@ -131,6 +131,9 @@ def _apply_variables_formatting(ws, openpyxl):
 
     ws.row_dimensions[1].height = _HEADER_ROW_HEIGHT
 
+    # Freeze the header row so the column names stay visible when scrolling.
+    ws.freeze_panes = 'A2'
+
     bold = openpyxl.styles.Font(bold=True)
     bold_grey = openpyxl.styles.Font(bold=True, color=_COMPUTED_COL_FONT)
     grey_font = openpyxl.styles.Font(color=_COMPUTED_COL_FONT)
