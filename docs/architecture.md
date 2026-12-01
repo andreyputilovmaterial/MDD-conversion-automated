@@ -29,7 +29,9 @@ reported as red console warnings and recorded in the `Issues` column.
 - `src/map/xlsx_io.py` — `openpyxl`-backed read/write; `openpyxl` is imported lazily.
 - `src/grouping/grouping_core.py` — pure grouping computation (plus
   `fit_group` / `group_from_columns` used to extend existing groups).
-- `src/type_string/spss_type_string.py` — the `Type` column wording.
+- `src/type_string/spss_type_string.py` — the `Type` column wording, including the
+  value-label codes appended as a whitespace-free, lossless slug
+  (e.g. `numeric-codes-1=Male,2=Female`).
 
 ## Submodules (`.gitmodules`)
 

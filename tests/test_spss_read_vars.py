@@ -23,6 +23,9 @@ class FakeMeta:
         'RespondentID': 'nominal',
         'Q1': 'scale',
     }
+    variable_value_labels = {
+        'Status': {1: 'Complete', 2: 'Incomplete'},
+    }
 
 
 class FakePyreadstat:
@@ -34,16 +37,17 @@ class FakePyreadstat:
 def test_read_metadata_and_build_rows(monkeypatch):
     monkeypatch.setattr(spss_read_vars, '_load_pyreadstat', lambda: FakePyreadstat)
 
-    names, labels, formats, measures = spss_read_vars.read_metadata('whatever.sav')
+    names, labels, formats, measures, value_labels = spss_read_vars.read_metadata('whatever.sav')
 
     assert names == ['Status', 'RespondentID', 'Q1']
     assert labels == FakeMeta.column_names_to_labels
     assert formats == FakeMeta.original_variable_types
     assert measures == FakeMeta.variable_measure
+    assert value_labels == FakeMeta.variable_value_labels
 
-    rows = spss_read_vars.build_rows(names, labels, formats, measures)
+    rows = spss_read_vars.build_rows(names, labels, formats, measures, value_labels)
     assert rows == [
-        ('Status', 'Completion Indicator', 'numeric'),
+        ('Status', 'Completion Indicator', 'numeric-codes-1=Complete,2=Incomplete'),
         ('RespondentID', 'ID', 'text'),
         ('Q1', 'Question 1', 'date'),
     ]
@@ -131,6 +135,7 @@ def test_entry_point_writes_map(tmp_path, monkeypatch):
             {'A': 'label A', 'B': 'label B'},
             {'A': 'F8.0', 'B': 'A10'},
             {},
+            {},
         ),
     )
     path = tmp_path / 'map.xlsx'
@@ -153,6 +158,7 @@ def test_entry_point_prints_absolute_paths_and_saving_as(tmp_path, monkeypatch, 
             ['A'],
             {'A': 'label A'},
             {'A': 'F8.0'},
+            {},
             {},
         ),
     )

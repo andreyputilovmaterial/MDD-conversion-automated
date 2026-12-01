@@ -46,10 +46,10 @@ def _load_pyreadstat():
 def read_metadata(path):
     """Read variable metadata from an SPSS .sav file.
 
-    Returns ``(names, labels, formats, measures)`` where ``names`` is a list of
-    variable names (in file order) and ``labels``/``formats``/``measures`` are
-    dicts keyed by variable name (empty dict when the file does not provide
-    that metadata).
+    Returns ``(names, labels, formats, measures, value_labels)`` where ``names``
+    is a list of variable names (in file order) and ``labels``/``formats``/
+    ``measures``/``value_labels`` are dicts keyed by variable name (empty dict
+    when the file does not provide that metadata).
     """
     pyreadstat = _load_pyreadstat()
     # output_format="dict" returns numpy arrays instead of a pandas DataFrame,
@@ -65,25 +65,28 @@ def read_metadata(path):
 
     formats = getattr(meta, 'original_variable_types', None) or {}
     measures = getattr(meta, 'variable_measure', None) or {}
+    value_labels = getattr(meta, 'variable_value_labels', None) or {}
 
-    return names, labels, formats, measures
+    return names, labels, formats, measures, value_labels
 
 
-def build_rows(names, labels, formats, measures=None):
+def build_rows(names, labels, formats, measures=None, value_labels=None):
     """Turn raw metadata into ``(name, label, type)`` row tuples.
 
-    ``labels``/``formats``/``measures`` are dicts keyed by variable name (any
-    of them may be ``None`` or missing keys). ``type`` is produced by
-    ``spss_type_string.type_string``.
+    ``labels``/``formats``/``measures``/``value_labels`` are dicts keyed by
+    variable name (any of them may be ``None`` or missing keys). ``type`` is
+    produced by ``spss_type_string.type_string``.
     """
     labels = labels or {}
     formats = formats or {}
     measures = measures or {}
+    value_labels = value_labels or {}
 
     rows = []
     for name in names:
         label = labels.get(name) or ''
-        typ = type_string(formats.get(name), measures.get(name))
+        typ = type_string(formats.get(name), measures.get(name),
+                          value_labels.get(name))
         rows.append((name, label, typ))
     return rows
 
@@ -170,8 +173,8 @@ def entry_point(*argcs, **kwargs):
     in_path = os.path.abspath(args.input)
     map_path = os.path.abspath(args.map)
 
-    names, labels, formats, measures = read_metadata(in_path)
-    rows = build_rows(names, labels, formats, measures)
+    names, labels, formats, measures, value_labels = read_metadata(in_path)
+    rows = build_rows(names, labels, formats, measures, value_labels)
 
     source_path = in_path
     source_name = os.path.basename(source_path)

@@ -46,6 +46,22 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   (+ its transitive `numpy`/`narwhals`) and not `pandas`.
 - The `Type` column wording lives in one place:
   `src/type_string/spss_type_string._TYPE_WORDING` (mapping category → string).
+- `spss_read_vars` also embeds SPSS value labels (`meta.variable_value_labels`,
+  `{code: label}`) into the `Type` string via
+  `type_string(format_spec, measure, value_labels)`. The codes are appended as a
+  whitespace-free, lossless slug after a `-codes-` marker
+  (e.g. `numeric-codes-1=Male,2=Female`); reserved chars (`% , = _`) and all
+  other whitespace are percent-encoded, space maps to `_` for readability, so the
+  encoding is one-to-one (uniqueness per label set) and reversible via
+  `parse_type_string`. Numeric codes are canonicalised (`1.0` == `1`) and sorted
+  numerically; string codes sort lexicographically. This makes the `Type` string
+  a richer grouping discriminator: two numeric grids that share a name pattern
+  but use different answer codes no longer collapse into one group.
+- Special case: a numeric variable whose value labels form a simple yes/no flag
+  (code `1` defined, no other code besides `0` — i.e. `1` alone = `1/sysmissing`,
+  or `0`+`1` = `1/0`) gets the fixed wording `numeric-code-catflag` instead of the
+  generic `numeric-codes-...` slug. This deliberately collapses the various flag
+  label texts into one string (an intentional exception to the uniqueness rule).
 - The conversion map is the single source of truth; it is updated **in place** and
   nothing is removed. `Status` is `new`/`current`/`historic`; "unfilled" means an empty
   `Group` cell (the `group` program fills only those). Timestamps are TZ-aware ISO
