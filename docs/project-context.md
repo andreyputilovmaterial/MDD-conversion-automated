@@ -90,7 +90,10 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   members mostly dissimilar. Numeric/fixed-index bonuses and the mixed-iterative
   penalty are scaled by `similarity` so they cannot rescue a weak anchor. This replaces
   the earlier hardcoded `MIN_PREFIX`/`MIN_COMMON`/`MIN_RATIO` gates and the removed
-  `W_MIDLEN` reward for long iterative parts.
+  `W_MIDLEN` reward for long iterative parts. The type-leakage `reach_penalty` is
+  `W_REACH * evidence * (leakage / support)` -- scaled to the evidence and to the
+  leakage fraction (not a fixed per-row charge) -- so a large but type-mixed family
+  (e.g. QA1 raw items vs. derived nets) is only mildly discounted.
 - `xlsx_io.save_map` applies a fixed visual layout on every save: overview columns
   `Key`/`Value` = 27.86/102.86 wide with a 1.5x bold header row; variables columns
   name/label/type/weight/group = 32.14/40.00/13.57/8.71/28.57 wide with a 1.5x bold

@@ -66,3 +66,19 @@ def test_meaningful_numeric_group_still_groups():
     groups = _group_by_name(names)
     assert groups['DataCollection_001'] == 'DataCollection'
     assert groups['DataCollection_002'] == 'DataCollection'
+
+
+def test_type_mixed_family_still_groups():
+    # A stem shared across two different types still groups: leakage is a mild
+    # discount on the evidence, not a hard rejection (QA1 raw vs derived nets).
+    names = ['QA1_001', 'QA1_002', 'QA1_003', 'QA1_004', 'QA1_005',
+             'QA1_006', 'QA1_007', 'QA1_008', 'QA1_009', 'QA1_010']
+    types = ['catflag'] * 5 + ['numeric-codes'] * 5
+    rows = [(n, '', t) for n, t in zip(names, types)]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows)
+    result = {}
+    for i, gi in enumerate(det.assignment):
+        result[rows[i][0]] = det.groups[gi].base if gi is not None else None
+    for n in names:
+        assert result[n] == 'QA1'

@@ -180,11 +180,14 @@ def _score_candidate(pkey, skey, rows, support, prefix_support, total):
     lcs = common_suffix_chars(labels)
     label_score = min(LABEL_CAP, W_LABEL * (lcp + lcs))
 
-    reach_penalty = W_REACH * leakage
-
     # Cohesion x distinctiveness x support. The support term is sub-linear
     # (log-count) so a huge but incohesive set cannot swamp a small, tight one.
     evidence = math.log1p(n) * similarity * uniqueness
+    # A pattern that also matches rows of a different Type is less trustworthy:
+    # discount the evidence by the fraction of matching rows that leak (scaled
+    # to evidence, not a fixed per-row charge, so a large but type-mixed family
+    # is only mildly reduced).
+    reach_penalty = W_REACH * evidence * (leakage / support) if support else 0.0
     score = (evidence + numeric_bonus + fixed_bonus + label_score
              - mixed_penalty - reach_penalty)
 
