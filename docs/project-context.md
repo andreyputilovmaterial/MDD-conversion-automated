@@ -51,6 +51,11 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   `Group` cell (the `group` program fills only those). Timestamps are TZ-aware ISO
   strings. Order merge: current-SPSS rows keep SPSS order; historic rows are slotted
   next to their old neighbours (anchor-based, no LCS needed because names are unique).
+- `xlsx_io.save_map` applies a fixed visual layout on every save: overview columns
+  `Key`/`Value` = 27.86/102.86 wide with a 1.5x bold header row; variables columns
+  name/label/type/weight/group = 32.14/40.00/13.57/8.71/17.86 wide with a 1.5x bold
+  header; every computed column after `Group` is 13.57 wide with grey (`#888888`)
+  text (no background fill) on both header and data cells.
 
 ## Roadmap / open questions
 

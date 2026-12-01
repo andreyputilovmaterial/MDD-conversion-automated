@@ -37,3 +37,55 @@ def test_save_map_creates_parent_directories(tmp_path):
     assert path.exists()
     loaded = xlsx_io.load_map(str(path))
     assert loaded.variables == []
+
+
+def test_save_map_applies_formatting(tmp_path):
+    import openpyxl
+
+    data = map_core.new_map()
+    data.overview[map_core.OVERVIEW_KEY_SOURCE_NAME] = 'f.sav'
+    row = map_core.empty_variables_row('A', 'label A', 'text', '1')
+    data.variables.append(row)
+
+    path = tmp_path / 'map.xlsx'
+    xlsx_io.save_map(str(path), data)
+
+    wb = openpyxl.load_workbook(str(path))
+
+    # Overview: column widths, 1.5x header height, bold header.
+    ws = wb['overview']
+    assert ws.column_dimensions['A'].width == 27.86
+    assert ws.column_dimensions['B'].width == 102.86
+    assert ws.row_dimensions[1].height == 22.5
+    assert ws['A1'].font.bold is True
+    assert ws['B1'].font.bold is True
+
+    # Variables: first five column widths, 1.5x header height, bold header.
+    ws = wb['variables']
+    expected_widths = {'A': 32.14, 'B': 40.00, 'C': 13.57, 'D': 8.71, 'E': 17.86}
+    for letter, width in expected_widths.items():
+        assert ws.column_dimensions[letter].width == width
+
+    # Every computed column (F and on) shares one fixed width.
+    for letter in ('F', 'G', 'V'):
+        assert ws.column_dimensions[letter].width == 13.57
+
+    assert ws.row_dimensions[1].height == 22.5
+
+    # Header: editable columns (A-E) are bold; computed columns (F+) are bold
+    # with grey text and no background fill.
+    for letter in ('A', 'B', 'C', 'D', 'E'):
+        assert ws[f'{letter}1'].font.bold is True
+    for letter in ('F', 'G', 'V'):
+        cell = ws[f'{letter}1']
+        assert cell.font.bold is True
+        assert cell.font.color.rgb == 'FF888888'
+        assert cell.fill.patternType is None
+
+    # Data rows: computed columns are grey text with no background fill;
+    # editable columns keep no fill either.
+    assert ws['A2'].fill.patternType is None
+    assert ws['F2'].font.color.rgb == 'FF888888'
+    assert ws['F2'].fill.patternType is None
+    assert ws['V2'].font.color.rgb == 'FF888888'
+    assert ws['V2'].fill.patternType is None

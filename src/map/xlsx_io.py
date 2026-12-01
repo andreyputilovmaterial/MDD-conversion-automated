@@ -13,6 +13,31 @@ else:
     from map.map_core import MapData, VARIABLES_COLS, OVERVIEW_HEADER
 
 
+# --- Formatting (applied on every save) -------------------------------------
+#
+# Column widths are in Excel "character" units — the number shown in Excel's
+# "Column Width" dialog, which is not 1:1 with pixels. The pixel equivalents
+# (from Excel) are noted in the comments.
+
+# Overview sheet: "Key" column then "Value" column.
+_OVERVIEW_COL_WIDTHS = [27.86, 102.86]  # 200 px, 725 px
+
+# Variables sheet: the first five columns ("Variable name", "Label", "Type",
+# "Weight", "Group").
+_VARIABLES_COL_WIDTHS = [32.14, 40.00, 13.57, 8.71, 17.86]
+# 230 px, 285 px, 100 px, 66 px, 130 px
+
+# Every column after "Group" is a computed column: one fixed width, and grey text.
+_COMPUTED_COL_WIDTH = 13.57   # 100 px
+
+# Excel's default row height is 15 points; the header row is 1.5x that.
+_HEADER_ROW_HEIGHT = 15.0 * 1.5
+
+# The columns after "Group" hold computed/derived values; their text is drawn in
+# a mid grey (#888888) on both the header cell and every data cell (no fill).
+_COMPUTED_COL_FONT = 'FF888888'
+
+
 def _load_openpyxl():
     try:
         import openpyxl
@@ -75,6 +100,50 @@ def load_map(path):
     return MapData(overview=overview, variables=variables)
 
 
+def _apply_overview_formatting(ws, openpyxl):
+    """Apply column widths, header height and bold header to the overview sheet."""
+    get_column_letter = openpyxl.utils.get_column_letter
+    for i, width in enumerate(_OVERVIEW_COL_WIDTHS):
+        ws.column_dimensions[get_column_letter(i + 1)].width = width
+
+    ws.row_dimensions[1].height = _HEADER_ROW_HEIGHT
+
+    bold = openpyxl.styles.Font(bold=True)
+    for cell in ws[1]:
+        cell.font = bold
+
+
+def _apply_variables_formatting(ws, openpyxl):
+    """Apply column widths, header height, bold header and grey computed columns.
+
+    The columns after ``Group`` (from ``Group size`` on) hold computed values, so
+    their text is drawn in grey on both the header and every data cell (no
+    background fill).
+    """
+    get_column_letter = openpyxl.utils.get_column_letter
+    for i, width in enumerate(_VARIABLES_COL_WIDTHS):
+        ws.column_dimensions[get_column_letter(i + 1)].width = width
+
+    first_computed_col = len(_VARIABLES_COL_WIDTHS) + 1  # column F
+    ncols = len(VARIABLES_COLS)
+    for col in range(first_computed_col, ncols + 1):
+        ws.column_dimensions[get_column_letter(col)].width = _COMPUTED_COL_WIDTH
+
+    ws.row_dimensions[1].height = _HEADER_ROW_HEIGHT
+
+    bold = openpyxl.styles.Font(bold=True)
+    bold_grey = openpyxl.styles.Font(bold=True, color=_COMPUTED_COL_FONT)
+    grey_font = openpyxl.styles.Font(color=_COMPUTED_COL_FONT)
+
+    for col in range(1, ncols + 1):
+        cell = ws.cell(row=1, column=col)
+        cell.font = bold_grey if col >= first_computed_col else bold
+
+    for row in ws.iter_rows(min_row=2, min_col=first_computed_col, max_col=ncols):
+        for cell in row:
+            cell.font = grey_font
+
+
 def save_map(path, data):
     """Write :class:`MapData` to ``path`` as a two-sheet ``.xlsx`` file."""
     openpyxl = _load_openpyxl()
@@ -86,11 +155,13 @@ def save_map(path, data):
     ws_overview.append(list(OVERVIEW_HEADER))
     for key, value in data.overview.items():
         ws_overview.append([key, value])
+    _apply_overview_formatting(ws_overview, openpyxl)
 
     ws_vars = wb.create_sheet('variables')
     ws_vars.append(list(VARIABLES_COLS))
     for row in data.variables:
         ws_vars.append([row.get(c, '') for c in VARIABLES_COLS])
+    _apply_variables_formatting(ws_vars, openpyxl)
 
     parent = os.path.dirname(os.path.abspath(path))
     if parent and not os.path.isdir(parent):
