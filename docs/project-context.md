@@ -100,6 +100,12 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   header; every computed column after `Group` is 13.57 wide with grey (`#888888`)
   text (no background fill) on both header and data cells. The `variables` header
   row is also frozen (`freeze_panes = 'A2'`) so it stays visible when scrolling.
+- The `Weight` column defaults to `1`: blank weights are normalised to `'1'` when a
+  row is created (`map_core.empty_variables_row`) and when a map is loaded
+  (`xlsx_io.load_map`), so the saved map never leaves that column blank. `Group size`
+  is the cumulative weight of a group's members (`weighted_size` = sum of member
+  weights) while `Group members` is the raw member count (`member_count` = number of
+  rows); with the default weight of `1` the two numbers coincide.
 - CLI paths (`--map`, `--input`) are resolved to absolute paths with `os.path.abspath`
   immediately at argument-parse time, so every logged path and the stored source path
   is a full resolved path (never a bare `./xxx.xlsx`). Only the final success line is

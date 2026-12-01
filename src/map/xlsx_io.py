@@ -8,9 +8,11 @@ without it.
 import os
 
 if __package__:
-    from .map_core import MapData, VARIABLES_COLS, OVERVIEW_HEADER
+    from .map_core import (MapData, VARIABLES_COLS, OVERVIEW_HEADER,
+                           normalise_weight)
 else:
-    from map.map_core import MapData, VARIABLES_COLS, OVERVIEW_HEADER
+    from map.map_core import (MapData, VARIABLES_COLS, OVERVIEW_HEADER,
+                              normalise_weight)
 
 
 # --- Formatting (applied on every save) -------------------------------------
@@ -95,6 +97,7 @@ def load_map(path):
                 for i, col in enumerate(header):
                     if i < len(row):
                         d[col] = _cell_to_str(row[i])
+                d['Weight'] = normalise_weight(d.get('Weight', ''))
                 variables.append(d)
 
     return MapData(overview=overview, variables=variables)

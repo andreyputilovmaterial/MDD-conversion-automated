@@ -32,6 +32,7 @@ def test_run_grouping_fresh_groups_everything():
     ]
     data, warnings = pgroup.run_grouping(data, now=T0)
     assert warnings == []
+    assert data.variables[0]['Weight'] == '1'
     assert data.variables[0]['Group'] == 'DataCollection'
     assert data.variables[1]['Group'] == 'DataCollection'
     assert data.variables[2]['Group'] == ''  # singleton

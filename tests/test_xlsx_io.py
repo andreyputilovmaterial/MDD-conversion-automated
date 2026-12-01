@@ -90,3 +90,23 @@ def test_save_map_applies_formatting(tmp_path):
     assert ws['F2'].fill.patternType is None
     assert ws['V2'].font.color.rgb == 'FF888888'
     assert ws['V2'].fill.patternType is None
+
+
+def test_load_map_normalises_blank_weight(tmp_path):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'variables'
+    ws.append(list(map_core.VARIABLES_COLS))
+    values = [''] * len(map_core.VARIABLES_COLS)
+    values[0] = 'A'
+    values[1] = 'label A'
+    values[2] = 'text'
+    # Weight (index 3) is left blank and must load as '1'.
+    ws.append(values)
+    path = tmp_path / 'map.xlsx'
+    wb.save(str(path))
+
+    loaded = xlsx_io.load_map(str(path))
+    assert loaded.variables[0]['Weight'] == '1'

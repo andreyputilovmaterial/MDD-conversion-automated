@@ -28,6 +28,10 @@ VARIABLES_COLS = [
     'Status', 'First discovered', 'First modified', 'Issues',
 ]
 
+# The default per-row ``Weight``. Blank weights are treated as 1 everywhere, and
+# the map is normalised to store ``'1'`` explicitly so the column is never blank.
+DEFAULT_WEIGHT = '1'
+
 # The "overview" sheet is a simple two-column key/value table.
 OVERVIEW_HEADER = ['Key', 'Value']
 
@@ -72,13 +76,21 @@ def new_map():
     return MapData(overview={k: '' for k in OVERVIEW_KEYS})
 
 
-def empty_variables_row(name='', label='', typ='', weight=''):
+def normalise_weight(value):
+    """Return the row weight as a non-empty string, defaulting blank to 1."""
+    if value is None:
+        return DEFAULT_WEIGHT
+    s = str(value).strip()
+    return s if s else DEFAULT_WEIGHT
+
+
+def empty_variables_row(name='', label='', typ='', weight=DEFAULT_WEIGHT):
     """Return a blank variables row with the given identity columns set."""
     row = {c: '' for c in VARIABLES_COLS}
     row['Variable name'] = name
     row['Label'] = label
     row['Type'] = typ
-    row['Weight'] = weight
+    row['Weight'] = normalise_weight(weight)
     return row
 
 

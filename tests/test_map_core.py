@@ -72,6 +72,19 @@ def test_empty_variables_row_has_all_columns():
     assert row['Weight'] == '1'
 
 
+def test_empty_variables_row_defaults_weight_to_1():
+    row = map_core.empty_variables_row('X', 'lbl', 'text')
+    assert row['Weight'] == '1'
+
+
+def test_normalise_weight_blank_defaults_to_1():
+    assert map_core.normalise_weight('') == '1'
+    assert map_core.normalise_weight('   ') == '1'
+    assert map_core.normalise_weight(None) == '1'
+    assert map_core.normalise_weight('2') == '2'
+    assert map_core.normalise_weight(' 2.5 ') == '2.5'
+
+
 def test_now_iso_includes_tz_offset():
     ts = map_core.now_iso()
     # ISO 8601 with a +HH:MM / -HH:MM offset (or Z).

@@ -19,6 +19,11 @@ Both programs read and write the **same** `.xlsx` file, called the *conversion m
   `Group size`, …), and tracking columns
   (`Status`, `First discovered`, `First modified`, `Issues`).
 
+`Weight` defaults to `1` (a blank cell is treated as `1`). Among the grouping
+columns, `Group size` is the cumulative weight of a group's members and
+`Group members` is the number of member rows; with the default weight of `1`
+these two numbers coincide.
+
 The map is updated **in place** (nothing is removed). New variables are inserted at
 their SPSS position rather than appended, and variables that disappeared from the
 current `.sav` are kept and marked `historic`. Timestamps are time-zone-aware ISO

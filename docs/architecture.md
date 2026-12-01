@@ -11,6 +11,10 @@ sheets:
   `Type`, `Weight`) are followed by the grouping columns and the tracking columns
   (`Status`, `First discovered`, `First modified`, `Issues`).
 
+`Weight` defaults to `1` (blank = `1`). In the grouping columns, `Group size` is the
+cumulative weight of the group's members and `Group members` is the raw number of
+member rows; the two coincide when every weight is `1`.
+
 `spss_read_vars` reads an SPSS `.sav` file's variable metadata with `pyreadstat`,
 derives the `Type` wording via `src/type_string/spss_type_string.type_string`, and
 merges those rows into the map. Rows are never removed: new variables are inserted at
