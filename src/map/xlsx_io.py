@@ -24,8 +24,8 @@ _OVERVIEW_COL_WIDTHS = [27.86, 102.86]  # 200 px, 725 px
 
 # Variables sheet: the first five columns ("Variable name", "Label", "Type",
 # "Weight", "Group").
-_VARIABLES_COL_WIDTHS = [32.14, 40.00, 13.57, 8.71, 17.86]
-# 230 px, 285 px, 100 px, 66 px, 130 px
+_VARIABLES_COL_WIDTHS = [32.14, 40.00, 13.57, 8.71, 28.57]
+# 230 px, 285 px, 100 px, 66 px, 205 px
 
 # Every column after "Group" is a computed column: one fixed width, and grey text.
 _COMPUTED_COL_WIDTH = 13.57   # 100 px

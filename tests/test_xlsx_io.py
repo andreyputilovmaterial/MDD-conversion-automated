@@ -62,7 +62,7 @@ def test_save_map_applies_formatting(tmp_path):
 
     # Variables: first five column widths, 1.5x header height, bold header.
     ws = wb['variables']
-    expected_widths = {'A': 32.14, 'B': 40.00, 'C': 13.57, 'D': 8.71, 'E': 17.86}
+    expected_widths = {'A': 32.14, 'B': 40.00, 'C': 13.57, 'D': 8.71, 'E': 28.57}
     for letter, width in expected_widths.items():
         assert ws.column_dimensions[letter].width == width
 
