@@ -17,9 +17,10 @@ ECHO Done
 
 ECHO -
 ECHO -
-ECHO Bring LICENSE and README.md to dist...
+ECHO Bring LICENSE, README.md and requirements.txt to dist...
 COPY /Y LICENSE dist\LICENSE
 COPY /Y README.md dist\README.md
+COPY /Y requirements.txt dist\requirements.txt
 ECHO Done
 
 ECHO -

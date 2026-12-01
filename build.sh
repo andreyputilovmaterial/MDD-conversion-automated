@@ -22,9 +22,10 @@ echo "Done"
 
 echo "-"
 echo "-"
-echo "Bring LICENSE and README.md to dist..."
+echo "Bring LICENSE, README.md and requirements.txt to dist..."
 cp LICENSE dist/LICENSE
 cp README.md dist/README.md
+cp requirements.txt dist/requirements.txt
 echo "Done"
 
 echo "-"
