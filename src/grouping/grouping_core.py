@@ -5,7 +5,7 @@ output is native Python structures (dataclasses, tuples, dicts).
 
 Contract
 --------
-detect_groups(rows) accepts an iterable of row tuples:
+detect_groups(rows, type_mismatch_factor=None) accepts an iterable of row tuples:
     (name, label, type)             # weight defaults to 1.0
     (name, label, type, weight)     # weight is a float
 
@@ -23,7 +23,8 @@ Duplicate variable names are an integrity error: :func:`detect_groups` raises a
 Rows of different ``Type`` may share one group, but a mixed-type candidate's
 score is multiplied by :data:`TYPE_MISMATCH_FACTOR` (``0.0001`` by default, i.e.
 99.99% less likely), so such a group is practically never selected while still
-being possible (a future setting can relax the factor).
+being possible. Callers can override the factor per detection via
+``detect_groups(rows, type_mismatch_factor=...)``.
 
 describe_member(group, name, label) returns a MemberInfo for one member.
 """
@@ -246,7 +247,8 @@ def _normalize(row):
     raise ValueError('row must be a (name, label, type[, weight]) tuple: %r' % (row,))
 
 
-def _score_candidate(pkey, skey, rows, prefix_support, total):
+def _score_candidate(pkey, skey, rows, prefix_support, total,
+                     type_mismatch_factor):
     weights = [r['weight'] for r in rows]
     n = sum(weights)
     k = len(rows)
@@ -294,13 +296,13 @@ def _score_candidate(pkey, skey, rows, prefix_support, total):
              - mixed_penalty)
 
     # A candidate that mixes rows of different ``Type`` is allowed, but its
-    # score is multiplied by a catastrophic factor (99.99% less likely by
+    # score is multiplied by the type-mismatch factor (catastrophically low by
     # default) so such a group is practically never selected yet stays possible.
     types = sorted({r['type'] for r in rows})
     type_mixed = len(types) > 1
-    type_factor = TYPE_MISMATCH_FACTOR if type_mixed else 1.0
+    type_factor = type_mismatch_factor if type_mixed else 1.0
     if type_mixed:
-        score *= TYPE_MISMATCH_FACTOR
+        score *= type_mismatch_factor
 
     if all_digit and fixed:
         kind = 'numeric-fixed'
@@ -324,7 +326,7 @@ def _score_candidate(pkey, skey, rows, prefix_support, total):
     return score, details
 
 
-def _build_candidates(internal, rows_by_id):
+def _build_candidates(internal, rows_by_id, type_mismatch_factor):
     total = len(internal)
     by_pattern = defaultdict(list)
     for r in internal:
@@ -356,7 +358,8 @@ def _build_candidates(internal, rows_by_id):
         # not mutate ``by_pattern`` while iterating over it.
         prefix_support = len(by_pattern.get((pkey, ()), ()))
         score, details = _score_candidate(pkey, skey, group_rows,
-                                          prefix_support, total)
+                                          prefix_support, total,
+                                          type_mismatch_factor)
         details.update(pkey=pkey, skey=skey, ids=ids)
         candidates.append(details)
     return candidates
@@ -377,8 +380,14 @@ def _select_groups(candidates):
     return selected, assigned
 
 
-def detect_groups(rows):
-    """Group rows; return Detection. rows: iterable of (name, label, type[, weight])."""
+def detect_groups(rows, type_mismatch_factor=None):
+    """Group rows; return Detection.
+
+    rows: iterable of (name, label, type[, weight]).
+    type_mismatch_factor: optional override for TYPE_MISMATCH_FACTOR (None = default).
+    """
+    if type_mismatch_factor is None:
+        type_mismatch_factor = TYPE_MISMATCH_FACTOR
     rows = [_normalize(r) for r in rows]
 
     name_counts = defaultdict(int)
@@ -398,7 +407,8 @@ def detect_groups(rows):
                              weight=weight, name_atoms=tokenize(name)))
     rows_by_id = {r['id']: r for r in internal}
 
-    selected, assigned = _select_groups(_build_candidates(internal, rows_by_id))
+    selected, assigned = _select_groups(
+        _build_candidates(internal, rows_by_id, type_mismatch_factor))
 
     groups = []
     for c in selected:

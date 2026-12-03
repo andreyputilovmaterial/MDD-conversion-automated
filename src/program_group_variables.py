@@ -25,6 +25,7 @@ import sys
 if __package__:
     # package context: `python -m src.program_group_variables`, or imported via the pinliner bundle
     from .grouping.grouping_core import (
+        TYPE_MISMATCH_FACTOR,
         common_prefix_chars, common_suffix_string, detect_groups,
         describe_member, fit_group, group_from_columns, iterative_kind_of,
     )
@@ -34,6 +35,7 @@ if __package__:
 else:
     # flat context: inlined with no parent package
     from grouping.grouping_core import (
+        TYPE_MISMATCH_FACTOR,
         common_prefix_chars, common_suffix_string, detect_groups,
         describe_member, fit_group, group_from_columns, iterative_kind_of,
     )
@@ -51,6 +53,19 @@ def _to_float(s):
         return float((s or '').strip())
     except ValueError:
         return None
+
+
+def _probability_factor(value):
+    """Parse a ``--tune-*`` probability factor, a number in ``[0, 1]``."""
+    try:
+        factor = float(value)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(
+            'expected a number in [0, 1], got %r' % (value,))
+    if not 0.0 <= factor <= 1.0:
+        raise argparse.ArgumentTypeError(
+            'expected a number in [0, 1], got %r' % (value,))
+    return factor
 
 
 def _is_filled(row):
@@ -149,10 +164,12 @@ def _assign_group_types(rows):
         row['L1 group type'] = group_type_string(g['types'], g['parts'])
 
 
-def run_grouping(data, now=None):
+def run_grouping(data, now=None, type_mismatch_factor=None):
     """Fill grouping columns for unfilled rows; return ``(data, warnings)``.
 
     ``warnings`` is a list of ``(message, [row_indices])``. Mutates ``data``.
+    ``type_mismatch_factor`` is forwarded to :func:`detect_groups` (``None``
+    keeps the default).
     """
     now = now or map_core.now_iso()
     rows = data.variables
@@ -162,7 +179,7 @@ def run_grouping(data, now=None):
     if not any(_is_filled(row) for row in rows):
         # Fresh map: group everything, exactly like before.
         tuples = [_row_tuple(row) for row in rows]
-        detection = detect_groups(tuples)
+        detection = detect_groups(tuples, type_mismatch_factor=type_mismatch_factor)
         for i, row in enumerate(rows):
             gi = detection.assignment[i]
             group = detection.groups[gi] if gi is not None else None
@@ -214,7 +231,7 @@ def run_grouping(data, now=None):
     remaining = [i for i in unfilled if i not in extended]
     if remaining:
         tuples = [_row_tuple(rows[i]) for i in remaining]
-        detection = detect_groups(tuples)
+        detection = detect_groups(tuples, type_mismatch_factor=type_mismatch_factor)
         for k, i in enumerate(remaining):
             gi = detection.assignment[k]
             group = detection.groups[gi] if gi is not None else None
@@ -257,11 +274,22 @@ def entry_point(*argcs, **kwargs):
         required=True,
         help='Conversion map .xlsx file (updated in place)',
     )
+    parser.add_argument(
+        '--tune-type-mismatch-factor',
+        type=_probability_factor,
+        default=TYPE_MISMATCH_FACTOR,
+        help=(
+            'Mixed-type grouping probability factor in [0, 1]; a mixed-type '
+            "group's score is multiplied by it. 0.5 = 50%% less likely, 1 = no "
+            'penalty. Default: %(default)s.'
+        ),
+    )
     args, _ = parser.parse_known_args()
 
     map_path = os.path.abspath(args.map)
     data = xlsx_io.load_map(map_path) if os.path.exists(map_path) else map_core.new_map()
-    data, warnings = run_grouping(data)
+    data, warnings = run_grouping(
+        data, type_mismatch_factor=args.tune_type_mismatch_factor)
 
     for msg, indices in warnings:
         print(f'{STDOUT_COLOR_RED}Warning: {msg}{STDOUT_COLOR_RESET}', file=sys.stderr)

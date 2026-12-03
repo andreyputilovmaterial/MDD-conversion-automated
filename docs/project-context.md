@@ -109,9 +109,15 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   `W_MIDLEN` reward for long iterative parts. Candidates are no longer split by
   `Type`: a group may mix rows of different `Type`, but its score is then multiplied
   by `TYPE_MISMATCH_FACTOR` (`0.0001` = 99.99% less likely) so a mixed-type group is
-  practically never selected while staying possible (a future setting can relax the
-  factor, e.g. `0.5` = 50% less likely). The old type-leakage `reach_penalty` was
+  practically never selected while staying possible. The factor is overridable via
+  `detect_groups(type_mismatch_factor=...)` and, on the `group` program, the
+  `--tune-type-mismatch-factor` flag. The old type-leakage `reach_penalty` was
   removed.
+- Scoring tuning knobs are exposed on the `group` program under a uniform `--tune-*`
+  prefix (planned for a larger set of tuning overrides). The first is
+  `--tune-type-mismatch-factor`, which accepts a value in `[0, 1]` (`0.5` = 50%
+  less likely, `1` = no penalty) and is threaded through `run_grouping` into
+  `detect_groups`.
 - Label common prefix/suffix are word-boundary aware and truncation-tolerant.
   ``common_prefix_chars`` stops at a word boundary (never cuts a word in half),
   and ``common_suffix_string`` recovers a constant label tail that was truncated

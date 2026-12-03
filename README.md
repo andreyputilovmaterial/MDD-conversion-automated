@@ -47,6 +47,8 @@ already partially grouped):
 
 ```console
 python mdmautoconversion_bundle.py --program group --map map.xlsx
+# optional: relax the mixed-type penalty (default 0.0001 = 99.99% less likely)
+python mdmautoconversion_bundle.py --program group --map map.xlsx --tune-type-mismatch-factor 0.5
 ```
 
 ## For developers

@@ -1,7 +1,11 @@
+import argparse
 import os
 import sys
 
+import pytest
+
 import src.program_group_variables as pgroup
+from src.grouping import grouping_core
 from src.map import map_core
 from src.map import xlsx_io
 
@@ -176,3 +180,50 @@ def test_entry_point_prints_saving_as_with_absolute_path(tmp_path, monkeypatch, 
             f'{pgroup.STDOUT_COLOR_RESET}') in out
     loaded = xlsx_io.load_map(expected_map)
     assert loaded.variables == []
+
+
+def test_probability_factor_parses_valid_values():
+    assert pgroup._probability_factor('0') == 0.0
+    assert pgroup._probability_factor('0.5') == 0.5
+    assert pgroup._probability_factor('1') == 1.0
+
+
+def test_probability_factor_rejects_invalid_values():
+    for bad in ('-0.1', '1.5', 'abc', ''):
+        with pytest.raises(argparse.ArgumentTypeError):
+            pgroup._probability_factor(bad)
+
+
+def test_run_grouping_passes_type_mismatch_factor(monkeypatch):
+    data = map_core.new_map()
+    data.variables = [
+        map_core.empty_variables_row('A_1', 'A', 'text'),
+        map_core.empty_variables_row('A_2', 'B', 'text'),
+    ]
+
+    captured = {}
+
+    def _fake_detect(rows, type_mismatch_factor=None):
+        captured['factor'] = type_mismatch_factor
+        return grouping_core.Detection(
+            groups=(), assignment=(None,) * len(rows))
+
+    monkeypatch.setattr(pgroup, 'detect_groups', _fake_detect)
+    pgroup.run_grouping(data, now=T0, type_mismatch_factor=0.5)
+    assert captured['factor'] == 0.5
+
+
+def test_entry_point_parses_tune_flag(tmp_path, monkeypatch):
+    captured = {}
+
+    def _fake_run(data, now=None, type_mismatch_factor=None):
+        captured['factor'] = type_mismatch_factor
+        return data, []
+
+    monkeypatch.setattr(pgroup, 'run_grouping', _fake_run)
+    monkeypatch.setattr(sys, 'argv', [
+        'group', '--map', str(tmp_path / 'map.xlsx'),
+        '--tune-type-mismatch-factor', '0.5',
+    ])
+    pgroup.entry_point()
+    assert captured['factor'] == 0.5
