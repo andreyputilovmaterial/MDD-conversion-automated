@@ -71,9 +71,9 @@ def test_meaningful_numeric_group_still_groups():
 
 
 def test_type_mismatch_does_not_group_by_default():
-    # A stem shared across two different types no longer groups: the mixed-type
-    # candidate is multiplied by the catastrophic TYPE_MISMATCH_FACTOR (99.99%
-    # less likely), so it falls below the score threshold and is not selected.
+    # A balanced stem shared across two different types does not group by
+    # default: with no clear type majority the mixed candidate is penalised in
+    # proportion to its mismatched rows and falls below the score threshold.
     names = ['QA1_001', 'QA1_002', 'QA1_003', 'QA1_004', 'QA1_005',
              'QA1_006', 'QA1_007', 'QA1_008', 'QA1_009', 'QA1_010']
     types = ['catflag'] * 5 + ['numeric-codes'] * 5
@@ -94,6 +94,55 @@ def test_type_mismatch_factor_can_be_overridden():
     names = ['QA1_001', 'QA1_002', 'QA1_003', 'QA1_004', 'QA1_005',
              'QA1_006', 'QA1_007', 'QA1_008', 'QA1_009', 'QA1_010']
     types = ['catflag'] * 5 + ['numeric-codes'] * 5
+    rows = [(n, '', t) for n, t in zip(names, types)]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows, type_mismatch_factor=1.0)
+    result = {}
+    for i, gi in enumerate(det.assignment):
+        result[rows[i][0]] = det.groups[gi].base if gi is not None else None
+    for n in names:
+        assert result[n] == 'QA1'
+
+
+def test_mixed_type_majority_recovers_homogeneous_group():
+    # A clear type majority (8 of one type) groups on its own by default; the
+    # lone different-type row is left as a singleton.
+    names = ['QA1_001', 'QA1_002', 'QA1_003', 'QA1_004', 'QA1_005',
+             'QA1_006', 'QA1_007', 'QA1_008', 'QA1_009']
+    types = ['catflag'] * 8 + ['numeric-codes']
+    rows = [(n, '', t) for n, t in zip(names, types)]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows)
+    result = {}
+    for i, gi in enumerate(det.assignment):
+        result[rows[i][0]] = det.groups[gi].base if gi is not None else None
+    for n in names[:8]:
+        assert result[n] == 'QA1'
+    assert result[names[8]] is None
+
+
+def test_mixed_type_single_minority_recovers_majority():
+    # Three rows of one type and one of another: the three group together and
+    # the odd one stays a singleton.
+    names = ['QA1_001', 'QA1_002', 'QA1_003', 'QA1_004']
+    types = ['catflag'] * 3 + ['numeric-codes']
+    rows = [(n, '', t) for n, t in zip(names, types)]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows)
+    result = {}
+    for i, gi in enumerate(det.assignment):
+        result[rows[i][0]] = det.groups[gi].base if gi is not None else None
+    for n in names[:3]:
+        assert result[n] == 'QA1'
+    assert result[names[3]] is None
+
+
+def test_mixed_type_high_factor_merges_majority():
+    # With the factor at 1.0 (no penalty) the lone different-type row joins the
+    # majority into a single mixed group.
+    names = ['QA1_001', 'QA1_002', 'QA1_003', 'QA1_004', 'QA1_005',
+             'QA1_006', 'QA1_007', 'QA1_008', 'QA1_009']
+    types = ['catflag'] * 8 + ['numeric-codes']
     rows = [(n, '', t) for n, t in zip(names, types)]
     rows += [(n, '', 'text') for n in _unrelated(200)]
     det = grouping_core.detect_groups(rows, type_mismatch_factor=1.0)

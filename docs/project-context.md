@@ -74,9 +74,9 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   `-` and a lossless, comma-separated slug of every ``iter`` value
   in the group (e.g. `grid-001,002,003`, `multi-punch-1,2`). `block` is now
   reachable in principle (mixed-type grouping is scored, not hard-rejected) but
-  practically never appears: a mixed-type candidate is multiplied by
-  `TYPE_MISMATCH_FACTOR` (`0.0001`) and falls below the score threshold, so the
-  code path is exercised only when that factor is relaxed (a future setting).
+  practically never appears: a mixed-type candidate is penalised in proportion
+  to its mismatched rows (scaled by `(1 - TYPE_MISMATCH_FACTOR)`, `0.0001`), so
+  it falls below the score threshold unless that factor is relaxed.
 - The grouping columns were reorganised (2026-12-04): the separate `L1 group`
   (base) column was dropped, so `L1 group name` is now the single group-name
   column and doubles as the name input for the next pass. The per-level order is
@@ -109,18 +109,23 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   members mostly dissimilar. Numeric/fixed-index bonuses and the mixed-iterative
   penalty are scaled by `similarity` so they cannot rescue a weak anchor. This replaces
   the earlier hardcoded `MIN_PREFIX`/`MIN_COMMON`/`MIN_RATIO` gates and the removed
-  `W_MIDLEN` reward for long iterative parts. Candidates are no longer split by
-  `Type`: a group may mix rows of different `Type`, but its score is then multiplied
-  by `TYPE_MISMATCH_FACTOR` (`0.0001` = 99.99% less likely) so a mixed-type group is
-  practically never selected while staying possible. The factor is overridable via
-  `detect_groups(type_mismatch_factor=...)` and, on the `group` program, the
-  `--tune-type-mismatch-factor` flag. The old type-leakage `reach_penalty` was
-  removed.
+  `W_MIDLEN` reward for long iterative parts. Type is a graded discriminator: a
+  name-pattern candidate whose rows share one `Type` is scored normally, while a
+  mixed candidate is penalised in proportion to the fraction of rows that diverge
+  from the majority type (`impurity`), scaled by `(1 - TYPE_MISMATCH_FACTOR)`
+  (`0.0001` = near-full penalty, `1` = no penalty). A clear type majority within a
+  name pattern is recovered as its own homogeneous group by default (the minority
+  rows are left as singletons), so `8X+1Y` groups the 8 and leaves the 1; a balanced
+  mix (e.g. `5+5`) is not split and stays ungrouped unless the factor is relaxed.
+  The factor is overridable via `detect_groups(type_mismatch_factor=...)` and, on
+  the `group` program, the `--tune-type-mismatch-factor` flag. The old type-leakage
+  `reach_penalty` was removed.
 - Scoring tuning knobs are exposed on the `group` program under a uniform `--tune-*`
   prefix (planned for a larger set of tuning overrides). The first is
-  `--tune-type-mismatch-factor`, which accepts a value in `[0, 1]` (`0.5` = 50%
-  less likely, `1` = no penalty) and is threaded through `run_grouping` into
-  `detect_groups`.
+  `--tune-type-mismatch-factor`, which accepts a value in `[0, 1]` (`0` = maximum
+  mixed-type penalty, `1` = no penalty) and is threaded through `run_grouping` into
+  `detect_groups`. The penalty magnitude itself is the constant
+  `TYPE_MISMATCH_PENALTY` (`100.0`).
 - Label common prefix/suffix are word-boundary aware and truncation-tolerant.
   ``common_prefix_chars`` stops at a word boundary (never cuts a word in half),
   and ``common_suffix_string`` recovers a constant label tail that was truncated
@@ -183,5 +188,10 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   cells (`L1 group name`, `L1 group score`, `L1 group label`) verbatim,
   so the score/pattern are not recomputed for the added member. Revisit if per-group
   score accuracy is needed.
+- The mixed-type penalty magnitude (`TYPE_MISMATCH_PENALTY = 100.0`) makes
+  `--tune-type-mismatch-factor` nearly binary for a clear type majority: the odd
+  row joins only around `f ≈ 1` (because the homogeneous `N-1` subset and the
+  mixed `N` candidate differ by barely more than the penalty). Revisit if a
+  gentler, more granular dial is wanted.
 
 

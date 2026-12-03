@@ -21,10 +21,12 @@ Duplicate variable names are an integrity error: :func:`detect_groups` raises a
 ``ValueError`` because a group of identical names has no unique iterative part.
 
 Rows of different ``Type`` may share one group, but a mixed-type candidate's
-score is multiplied by :data:`TYPE_MISMATCH_FACTOR` (``0.0001`` by default, i.e.
-99.99% less likely), so such a group is practically never selected while still
-being possible. Callers can override the factor per detection via
-``detect_groups(rows, type_mismatch_factor=...)``.
+score is reduced by a penalty proportional to the fraction of rows that diverge
+from the majority type (``impurity``), scaled by ``(1 - type_mismatch_factor)``.
+With the default ``TYPE_MISMATCH_FACTOR`` (``0.0001``) a mixed group is
+practically never selected, while a clear type majority within the same name
+pattern is recovered as its own homogeneous group. Callers can override the
+factor per detection via ``detect_groups(rows, type_mismatch_factor=...)``.
 
 describe_member(group, name, label) returns a MemberInfo for one member.
 """
@@ -46,12 +48,14 @@ W_LABEL = 0.05    # per char of common label part (weak)
 LABEL_CAP = 3.0   # cap on the label contribution
 
 # A candidate that mixes rows of different ``Type`` is not rejected outright:
-# its score is multiplied by this factor, so a mixed-type group stays possible
-# but is made drastically less likely. The value is the *surviving* probability
-# fraction -- 1.0 = no penalty, 0.5 = 50% less likely, 0.0001 = 99.99% less
-# likely (the current catastrophic default). A future setting can override this
-# without changing the scoring shape.
+# it is penalised in proportion to the fraction of rows that diverge from the
+# majority type (``impurity``), scaled by ``(1 - TYPE_MISMATCH_FACTOR)``. So a
+# mixed group stays possible but is made drastically less likely. 1.0 = no
+# penalty, 0.5 = half the penalty, 0.0001 = near-full penalty (the catastrophic
+# default). Callers can override this per detection without changing the
+# scoring shape.
 TYPE_MISMATCH_FACTOR = 0.0001
+TYPE_MISMATCH_PENALTY = 100.0   # points subtracted per unit of impurity
 
 SCORE_THRESHOLD = 4.0
 MIN_MEMBERS = 2
@@ -295,14 +299,21 @@ def _score_candidate(pkey, skey, rows, prefix_support, total,
     score = (evidence + numeric_bonus + fixed_bonus + label_score
              - mixed_penalty)
 
-    # A candidate that mixes rows of different ``Type`` is allowed, but its
-    # score is multiplied by the type-mismatch factor (catastrophically low by
-    # default) so such a group is practically never selected yet stays possible.
+    # Type is a graded discriminator, not a hard rejection: a homogeneous
+    # candidate is unpenalised, while a mixed candidate is penalised in
+    # proportion to how many rows diverge from the majority type (``impurity``),
+    # scaled by ``(1 - type_mismatch_factor)``. Factor 1 therefore allows mixing
+    # freely and factor 0 applies the full penalty.
     types = sorted({r['type'] for r in rows})
     type_mixed = len(types) > 1
-    type_factor = type_mismatch_factor if type_mixed else 1.0
+    impurity = 0.0
     if type_mixed:
-        score *= type_mismatch_factor
+        type_counts = defaultdict(int)
+        for r in rows:
+            type_counts[r['type']] += 1
+        impurity = 1.0 - max(type_counts.values()) / len(rows)
+    type_penalty = TYPE_MISMATCH_PENALTY * impurity * (1.0 - type_mismatch_factor)
+    score -= type_penalty
 
     if all_digit and fixed:
         kind = 'numeric-fixed'
@@ -321,7 +332,9 @@ def _score_candidate(pkey, skey, rows, prefix_support, total,
         similarity=similarity, uniqueness=uniqueness,
         kind=kind, prefix=atoms_to_str(pkey), suffix=atoms_to_str(skey),
         label_suffix=label_suffix,
-        types=types, type_mixed=type_mixed, type_factor=type_factor,
+        types=types, type_mixed=type_mixed,
+        type_factor=type_mismatch_factor, type_penalty=type_penalty,
+        impurity=impurity,
     )
     return score, details
 
@@ -352,16 +365,40 @@ def _build_candidates(internal, rows_by_id, type_mismatch_factor):
             middles.add(tuple(atoms[p:len(atoms) - s]))
         if len(middles) < 2:
             continue
-        group_rows = [rows_by_id[i] for i in ids]
         # ``(pkey, ())`` is always present except for the empty prefix (``()``),
         # whose key ``((), ())`` is deliberately skipped; use ``.get`` so we do
         # not mutate ``by_pattern`` while iterating over it.
         prefix_support = len(by_pattern.get((pkey, ()), ()))
-        score, details = _score_candidate(pkey, skey, group_rows,
-                                          prefix_support, total,
-                                          type_mismatch_factor)
-        details.update(pkey=pkey, skey=skey, ids=ids)
-        candidates.append(details)
+
+        # Split the name pattern by ``Type`` so a clear type majority can still
+        # be recovered even when the whole pattern mixes types: the majority
+        # rows form an unpenalised group while the minority rows are left as
+        # singletons. When zero or several types qualify we do not split (a
+        # balanced mix is ambiguous and would produce colliding group names).
+        # Names are unique, so any subset of ``>= MIN_MEMBERS`` rows already has
+        # ``>= 2`` distinct middles.
+        by_type = defaultdict(list)
+        for i in ids:
+            by_type[rows_by_id[i]['type']].append(i)
+        qualifying = [tids for tids in by_type.values()
+                      if len(tids) >= MIN_MEMBERS]
+
+        if len(qualifying) == 1:
+            tids = qualifying[0]
+            group_rows = [rows_by_id[i] for i in tids]
+            score, details = _score_candidate(pkey, skey, group_rows,
+                                              prefix_support, total,
+                                              type_mismatch_factor)
+            details.update(pkey=pkey, skey=skey, ids=tids)
+            candidates.append(details)
+
+        if len(by_type) > 1:
+            group_rows = [rows_by_id[i] for i in ids]
+            score, details = _score_candidate(pkey, skey, group_rows,
+                                              prefix_support, total,
+                                              type_mismatch_factor)
+            details.update(pkey=pkey, skey=skey, ids=ids)
+            candidates.append(details)
     return candidates
 
 
@@ -434,7 +471,8 @@ def detect_groups(rows, type_mismatch_factor=None):
                 fixed=c['fixed_bonus'], mixed=c['mixed_penalty'],
                 label=c['label_score'],
                 type_mixed=c['type_mixed'], types=c['types'],
-                type_factor=c['type_factor'],
+                type_factor=c['type_factor'], type_penalty=c['type_penalty'],
+                impurity=c['impurity'],
             ),
         ))
 

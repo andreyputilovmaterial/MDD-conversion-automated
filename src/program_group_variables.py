@@ -406,8 +406,9 @@ def entry_point(*argcs, **kwargs):
         type=_probability_factor,
         default=TYPE_MISMATCH_FACTOR,
         help=(
-            'Mixed-type grouping probability factor in [0, 1]; a mixed-type '
-            "group's score is multiplied by it. 0.5 = 50%% less likely, 1 = no "
+            'Mixed-type grouping tolerance in [0, 1]; a mixed-type group is '
+            'penalised in proportion to its mismatched rows, scaled by '
+            '(1 - this factor). 1 = no penalty (mixed allowed), 0 = maximum '
             'penalty. Default: %(default)s.'
         ),
     )
