@@ -23,6 +23,7 @@ affected rows instead of extending that group.
 
 import argparse
 import os
+import re
 import sys
 
 if __package__:
@@ -71,14 +72,16 @@ def _probability_factor(value):
     return factor
 
 
+_LEVEL_RE = re.compile(r'\s*l?(\d+)\s*', re.IGNORECASE)
+
+
 def _level_value(value):
-    """Parse a pass-level flag: ``L0``/``l1``/``1`` are all understood."""
-    s = str(value).strip()
-    digits = s[1:] if s[:1].lower() == 'l' else s
-    if not digits.isdigit():
+    """Parse a pass-level flag: ``L0``/``l1``/``1``/``l12`` are all understood."""
+    match = _LEVEL_RE.fullmatch(str(value))
+    if not match:
         raise argparse.ArgumentTypeError(
             'expected a pass level like L0, L1, ...; got %r' % (value,))
-    return int(digits)
+    return int(match.group(1))
 
 
 def _is_filled(row):

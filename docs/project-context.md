@@ -163,7 +163,9 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   the next level's columns. A group's weight is `1 - (1-w1)(1-w2)…` over its member
   rows (`_combined_weight`), so a group of weight-1 rows has weight 1. Ungrouped
   singleton rows are left unfilled and are implied at runtime by falling back to the
-  previous level, not written as `[L{n}]`-only patterns.
+  previous level, not written as `[L{n}]`-only patterns. `_level_value` parses the
+  flag with a case-insensitive regex (`l`/`L` optional prefix + `\d+`), so any depth
+  (`l12`, …) and surrounding whitespace are accepted.
 - CLI paths (`--map`, `--input`) are resolved to absolute paths with `os.path.abspath`
   immediately at argument-parse time, so every logged path and the stored source path
   is a full resolved path (never a bare `./xxx.xlsx`). Only the final success line is

@@ -235,10 +235,13 @@ def test_level_value_parses_case_insensitively():
     assert pgroup._level_value('l1') == 1
     assert pgroup._level_value('L2') == 2
     assert pgroup._level_value('3') == 3
+    assert pgroup._level_value('L12') == 12
+    assert pgroup._level_value('l123') == 123
+    assert pgroup._level_value(' 4 ') == 4
 
 
 def test_level_value_rejects_invalid_values():
-    for bad in ('L', 'x', '-1', 'L-1', ''):
+    for bad in ('L', 'x', '-1', 'L-1', '', 'l 1', 'L1x'):
         with pytest.raises(argparse.ArgumentTypeError):
             pgroup._level_value(bad)
 
