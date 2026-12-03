@@ -70,9 +70,27 @@ def test_meaningful_numeric_group_still_groups():
     assert groups['DataCollection_002'] == 'DataCollection'
 
 
-def test_type_mixed_family_still_groups():
-    # A stem shared across two different types still groups: leakage is a mild
-    # discount on the evidence, not a hard rejection (QA1 raw vs derived nets).
+def test_type_mismatch_does_not_group_by_default():
+    # A stem shared across two different types no longer groups: the mixed-type
+    # candidate is multiplied by the catastrophic TYPE_MISMATCH_FACTOR (99.99%
+    # less likely), so it falls below the score threshold and is not selected.
+    names = ['QA1_001', 'QA1_002', 'QA1_003', 'QA1_004', 'QA1_005',
+             'QA1_006', 'QA1_007', 'QA1_008', 'QA1_009', 'QA1_010']
+    types = ['catflag'] * 5 + ['numeric-codes'] * 5
+    rows = [(n, '', t) for n, t in zip(names, types)]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows)
+    result = {}
+    for i, gi in enumerate(det.assignment):
+        result[rows[i][0]] = det.groups[gi].base if gi is not None else None
+    for n in names:
+        assert result[n] is None
+
+
+def test_type_mismatch_can_be_relaxed(monkeypatch):
+    # The catastrophic default is only a scoring factor, not a hard rejection:
+    # relaxing it (a future setting) lets the same mixed family group again.
+    monkeypatch.setattr(grouping_core, 'TYPE_MISMATCH_FACTOR', 1.0)
     names = ['QA1_001', 'QA1_002', 'QA1_003', 'QA1_004', 'QA1_005',
              'QA1_006', 'QA1_007', 'QA1_008', 'QA1_009', 'QA1_010']
     types = ['catflag'] * 5 + ['numeric-codes'] * 5

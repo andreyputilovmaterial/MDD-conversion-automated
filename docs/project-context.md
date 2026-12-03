@@ -72,9 +72,11 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   base wording (`multi-punch` when every member is `numeric-code-catflag`,
   `grid` when all members share one `Type`, `block` when they mix) followed by
   `-` and a lossless, comma-separated slug of every `L1 iter` value
-  in the group (e.g. `grid-001,002,003`, `multi-punch-1,2`). `block` is not
-  reachable today (grouping only ever groups rows of one `Type`) but the code
-  already handles it for the planned configurable mixed-type grouping.
+  in the group (e.g. `grid-001,002,003`, `multi-punch-1,2`). `block` is now
+  reachable in principle (mixed-type grouping is scored, not hard-rejected) but
+  practically never appears: a mixed-type candidate is multiplied by
+  `TYPE_MISMATCH_FACTOR` (`0.0001`) and falls below the score threshold, so the
+  code path is exercised only when that factor is relaxed (a future setting).
 - The grouping columns were rearranged to the L1 naming scheme (2026-12-03):
   `L1 group`, `L1 group type`, `L1 group score`, `L1 group name`, `L1 iter`,
   `L1 group label`, `L1 iter label`. `L1 group name` combines the raw name common
@@ -104,10 +106,12 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   members mostly dissimilar. Numeric/fixed-index bonuses and the mixed-iterative
   penalty are scaled by `similarity` so they cannot rescue a weak anchor. This replaces
   the earlier hardcoded `MIN_PREFIX`/`MIN_COMMON`/`MIN_RATIO` gates and the removed
-  `W_MIDLEN` reward for long iterative parts. The type-leakage `reach_penalty` is
-  `W_REACH * evidence * (leakage / support)` -- scaled to the evidence and to the
-  leakage fraction (not a fixed per-row charge) -- so a large but type-mixed family
-  (e.g. QA1 raw items vs. derived nets) is only mildly discounted.
+  `W_MIDLEN` reward for long iterative parts. Candidates are no longer split by
+  `Type`: a group may mix rows of different `Type`, but its score is then multiplied
+  by `TYPE_MISMATCH_FACTOR` (`0.0001` = 99.99% less likely) so a mixed-type group is
+  practically never selected while staying possible (a future setting can relax the
+  factor, e.g. `0.5` = 50% less likely). The old type-leakage `reach_penalty` was
+  removed.
 - Label common prefix/suffix are word-boundary aware and truncation-tolerant.
   ``common_prefix_chars`` stops at a word boundary (never cuts a word in half),
   and ``common_suffix_string`` recovers a constant label tail that was truncated

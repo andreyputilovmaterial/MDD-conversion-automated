@@ -20,6 +20,11 @@ prefix but differ in suffix never collapse into one group.
 Duplicate variable names are an integrity error: :func:`detect_groups` raises a
 ``ValueError`` because a group of identical names has no unique iterative part.
 
+Rows of different ``Type`` may share one group, but a mixed-type candidate's
+score is multiplied by :data:`TYPE_MISMATCH_FACTOR` (``0.0001`` by default, i.e.
+99.99% less likely), so such a group is practically never selected while still
+being possible (a future setting can relax the factor).
+
 describe_member(group, name, label) returns a MemberInfo for one member.
 """
 
@@ -38,7 +43,14 @@ W_FIXED = 2.0     # numeric and zero-padded (fixed width)
 W_MIXED = 2.0     # penalty when iterative part mixes char classes
 W_LABEL = 0.05    # per char of common label part (weak)
 LABEL_CAP = 3.0   # cap on the label contribution
-W_REACH = 0.2     # penalty per leaked row (matches pattern, different Type)
+
+# A candidate that mixes rows of different ``Type`` is not rejected outright:
+# its score is multiplied by this factor, so a mixed-type group stays possible
+# but is made drastically less likely. The value is the *surviving* probability
+# fraction -- 1.0 = no penalty, 0.5 = 50% less likely, 0.0001 = 99.99% less
+# likely (the current catastrophic default). A future setting can override this
+# without changing the scoring shape.
+TYPE_MISMATCH_FACTOR = 0.0001
 
 SCORE_THRESHOLD = 4.0
 MIN_MEMBERS = 2
@@ -47,7 +59,7 @@ MIN_MEMBERS = 2
 @dataclass(frozen=True)
 class Group:
     base: str
-    type: str
+    type: str            # single Type when homogeneous, '' when mixed
     prefix: str
     suffix: str
     prefix_atoms: int
@@ -56,7 +68,6 @@ class Group:
     score: float
     weighted_size: float
     member_count: int
-    leakage: int
     label_common_prefix: str
     label_common_suffix: str
     member_indices: tuple
@@ -235,7 +246,7 @@ def _normalize(row):
     raise ValueError('row must be a (name, label, type[, weight]) tuple: %r' % (row,))
 
 
-def _score_candidate(pkey, skey, rows, support, prefix_support, total):
+def _score_candidate(pkey, skey, rows, prefix_support, total):
     weights = [r['weight'] for r in rows]
     n = sum(weights)
     k = len(rows)
@@ -252,7 +263,6 @@ def _score_candidate(pkey, skey, rows, support, prefix_support, total):
     # contributes through `similarity` (it is part of the shared name), but a
     # weak prefix cannot be rescued by a long suffix.
     uniqueness = math.log(total / prefix_support) if prefix_support > 0 else 0.0
-    leakage = support - k
 
     middles = []
     for r in rows:
@@ -280,13 +290,17 @@ def _score_candidate(pkey, skey, rows, support, prefix_support, total):
     # Cohesion x distinctiveness x support. The support term is sub-linear
     # (log-count) so a huge but incohesive set cannot swamp a small, tight one.
     evidence = math.log1p(n) * similarity * uniqueness
-    # A pattern that also matches rows of a different Type is less trustworthy:
-    # discount the evidence by the fraction of matching rows that leak (scaled
-    # to evidence, not a fixed per-row charge, so a large but type-mixed family
-    # is only mildly reduced).
-    reach_penalty = W_REACH * evidence * (leakage / support) if support else 0.0
     score = (evidence + numeric_bonus + fixed_bonus + label_score
-             - mixed_penalty - reach_penalty)
+             - mixed_penalty)
+
+    # A candidate that mixes rows of different ``Type`` is allowed, but its
+    # score is multiplied by a catastrophic factor (99.99% less likely by
+    # default) so such a group is practically never selected yet stays possible.
+    types = sorted({r['type'] for r in rows})
+    type_mixed = len(types) > 1
+    type_factor = TYPE_MISMATCH_FACTOR if type_mixed else 1.0
+    if type_mixed:
+        score *= TYPE_MISMATCH_FACTOR
 
     if all_digit and fixed:
         kind = 'numeric-fixed'
@@ -300,11 +314,12 @@ def _score_candidate(pkey, skey, rows, support, prefix_support, total):
     details = dict(
         evidence=evidence, numeric_bonus=numeric_bonus, fixed_bonus=fixed_bonus,
         mixed_penalty=mixed_penalty,
-        label_score=label_score, reach_penalty=reach_penalty,
+        label_score=label_score,
         score=score, cp=cp, cs=cs, lcp=lcp, lcs=lcs, n=n, k=k,
         similarity=similarity, uniqueness=uniqueness,
         kind=kind, prefix=atoms_to_str(pkey), suffix=atoms_to_str(skey),
         label_suffix=label_suffix,
+        types=types, type_mixed=type_mixed, type_factor=type_factor,
     )
     return score, details
 
@@ -312,7 +327,6 @@ def _score_candidate(pkey, skey, rows, support, prefix_support, total):
 def _build_candidates(internal, rows_by_id):
     total = len(internal)
     by_pattern = defaultdict(list)
-    by_pattern_type = defaultdict(list)
     for r in internal:
         atoms = r['name_atoms']
         n = len(atoms)
@@ -323,10 +337,9 @@ def _build_candidates(internal, rows_by_id):
                 pkey = tuple(atoms[:p])
                 skey = tuple(atoms[n - s:]) if s else ()
                 by_pattern[(pkey, skey)].append(r['id'])
-                by_pattern_type[(pkey, skey, r['type'])].append(r['id'])
 
     candidates = []
-    for (pkey, skey, typ), ids in by_pattern_type.items():
+    for (pkey, skey), ids in by_pattern.items():
         if len(ids) < MIN_MEMBERS:
             continue
         middles = set()
@@ -338,12 +351,13 @@ def _build_candidates(internal, rows_by_id):
         if len(middles) < 2:
             continue
         group_rows = [rows_by_id[i] for i in ids]
-        support = len(by_pattern[(pkey, skey)])
-        prefix_support = len(by_pattern[(pkey, ())])
-        score, details = _score_candidate(pkey, skey, group_rows, support,
+        # ``(pkey, ())`` is always present except for the empty prefix (``()``),
+        # whose key ``((), ())`` is deliberately skipped; use ``.get`` so we do
+        # not mutate ``by_pattern`` while iterating over it.
+        prefix_support = len(by_pattern.get((pkey, ()), ()))
+        score, details = _score_candidate(pkey, skey, group_rows,
                                           prefix_support, total)
-        leakage = support - len(ids)
-        details.update(pkey=pkey, skey=skey, type=typ, ids=ids, leakage=leakage)
+        details.update(pkey=pkey, skey=skey, ids=ids)
         candidates.append(details)
     return candidates
 
@@ -393,7 +407,7 @@ def detect_groups(rows):
         label_common_suffix = c['label_suffix']
         groups.append(Group(
             base=group_base(c['prefix'], c['suffix']),
-            type=c['type'],
+            type=c['types'][0] if not c['type_mixed'] else '',
             prefix=c['prefix'],
             suffix=c['suffix'],
             prefix_atoms=len(c['pkey']),
@@ -402,14 +416,15 @@ def detect_groups(rows):
             score=c['score'],
             weighted_size=c['n'],
             member_count=c['k'],
-            leakage=c['leakage'],
             label_common_prefix=label_common_prefix,
             label_common_suffix=label_common_suffix,
             member_indices=tuple(c['ids']),
             breakdown=dict(
                 evidence=c['evidence'], numeric=c['numeric_bonus'],
                 fixed=c['fixed_bonus'], mixed=c['mixed_penalty'],
-                label=c['label_score'], reach=c['reach_penalty'],
+                label=c['label_score'],
+                type_mixed=c['type_mixed'], types=c['types'],
+                type_factor=c['type_factor'],
             ),
         ))
 
@@ -463,7 +478,6 @@ def group_from_columns(base, prefix, suffix, iterative_kind,
         score=0.0,
         weighted_size=0.0,
         member_count=0,
-        leakage=0,
         label_common_prefix=label_prefix or '',
         label_common_suffix=label_suffix or '',
         member_indices=(),
