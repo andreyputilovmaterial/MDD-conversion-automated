@@ -8,7 +8,7 @@ writes the grouping columns back.
 
 Behaviour:
 
-- fresh map (no ``Group`` values yet) -> group every row, exactly as before;
+- fresh map (no ``L1 group`` values yet) -> group every row, exactly as before;
 - partially filled map -> leave already-filled rows untouched and only fill the
   unfilled rows (extending existing groups where a new row clearly fits, and
   detecting new groups among the remaining rows).
@@ -26,6 +26,7 @@ if __package__:
     # package context: `python -m src.program_group_variables`, or imported via the pinliner bundle
     from .grouping.grouping_core import (
         detect_groups, describe_member, fit_group, group_from_columns,
+        iterative_kind_of,
     )
     from .type_string.group_type_string import group_type_string
     from .map import map_core
@@ -34,6 +35,7 @@ else:
     # flat context: inlined with no parent package
     from grouping.grouping_core import (
         detect_groups, describe_member, fit_group, group_from_columns,
+        iterative_kind_of,
     )
     from type_string.group_type_string import group_type_string
     from map import map_core
@@ -52,7 +54,7 @@ def _to_float(s):
 
 
 def _is_filled(row):
-    return bool((row.get('Group') or '').strip())
+    return bool((row.get('L1 group') or '').strip())
 
 
 def _row_tuple(row):
@@ -73,20 +75,13 @@ def _append_issue(existing, msg):
 
 
 def _write_group(row, group, info):
-    row['Group'] = group.base
-    row['Group size'] = '%g' % group.weighted_size
-    row['Group members'] = group.member_count
-    row['Group score'] = '%.2f' % group.score
-    row['Name common prefix'] = group.prefix
-    row['Name common suffix'] = group.suffix
-    row['Name iterative part'] = info.name_iterative
-    row['Name iterative kind'] = group.iterative_kind
-    row['Label common prefix'] = group.label_common_prefix
-    row['Label common suffix'] = group.label_common_suffix
-    row['Label iterative part'] = info.label_iterative
-    row['Reconstructed name'] = info.reconstructed_name
-    row['Reconstructed label'] = info.reconstructed_label
-    row['Pattern leakage'] = group.leakage
+    row['L1 group'] = group.base
+    row['L1 group score'] = '%.2f' % group.score
+    row['L1 group name'] = map_core.l1_group_name(group.prefix, group.suffix)
+    row['L1 iter'] = info.name_iterative
+    row['L1 group label'] = map_core.l1_group_label(
+        group.label_common_prefix, group.label_common_suffix)
+    row['L1 iter label'] = info.label_iterative
 
 
 def _mark_modified(row, now):
@@ -101,55 +96,55 @@ def _mark_modified(row, now):
 def _collect_existing_groups(rows):
     groups = {}
     for i, row in enumerate(rows):
-        name = (row.get('Group') or '').strip()
+        name = (row.get('L1 group') or '').strip()
         if not name:
             continue
-        g = groups.setdefault(name, {'indices': []})
+        g = groups.setdefault(name, {'indices': [], 'iters': []})
         g['indices'].append(i)
-        g.setdefault('prefix', (row.get('Name common prefix') or '').strip())
-        g.setdefault('suffix', (row.get('Name common suffix') or '').strip())
-        g.setdefault('iterative_kind', (row.get('Name iterative kind') or '').strip())
-        g.setdefault('label_prefix', (row.get('Label common prefix') or '').strip())
-        g.setdefault('label_suffix', (row.get('Label common suffix') or '').strip())
+        g['iters'].append((row.get('L1 iter') or '').strip())
+        name_prefix, name_suffix = map_core.split_l1_group_name(
+            row.get('L1 group name'))
+        label_prefix, label_suffix = map_core.split_l1_group_label(
+            row.get('L1 group label'))
+        g.setdefault('prefix', name_prefix)
+        g.setdefault('suffix', name_suffix)
+        g.setdefault('label_prefix', label_prefix)
+        g.setdefault('label_suffix', label_suffix)
         g.setdefault('copy', {
-            'Group': name,
-            'Group size': row.get('Group size', ''),
-            'Group members': row.get('Group members', ''),
-            'Group score': row.get('Group score', ''),
-            'Name common prefix': row.get('Name common prefix', ''),
-            'Name common suffix': row.get('Name common suffix', ''),
-            'Name iterative kind': row.get('Name iterative kind', ''),
-            'Label common prefix': row.get('Label common prefix', ''),
-            'Label common suffix': row.get('Label common suffix', ''),
-            'Pattern leakage': row.get('Pattern leakage', ''),
+            'L1 group': name,
+            'L1 group score': row.get('L1 group score', ''),
+            'L1 group name': row.get('L1 group name', ''),
+            'L1 group label': row.get('L1 group label', ''),
         })
+    for gmeta in groups.values():
+        gmeta['iterative_kind'] = iterative_kind_of(gmeta['iters'])
     return groups
 
 
 def _assign_group_types(rows):
-    """Post-step: derive the ``Group type`` string for every grouped row.
+    """Post-step: derive the ``L1 group type`` string for every grouped row.
 
     Group names are already assigned at this point. The group type is a pure
-    function of each group's member ``Type`` strings and ``Name iterative part``
-    values, so it is computed once per group over the final membership and
-    written to every member row (rows without a group keep an empty value).
+    function of each group's member ``Type`` strings and ``L1 iter`` values, so
+    it is computed once per group over the final membership and written to every
+    member row (rows without a group keep an empty value).
     """
     groups = {}
     for row in rows:
-        name = (row.get('Group') or '').strip()
+        name = (row.get('L1 group') or '').strip()
         if not name:
             continue
         g = groups.setdefault(name, {'types': [], 'parts': []})
         g['types'].append(row.get('Type', ''))
-        g['parts'].append((row.get('Name iterative part') or '').strip())
+        g['parts'].append((row.get('L1 iter') or '').strip())
 
     for row in rows:
-        name = (row.get('Group') or '').strip()
+        name = (row.get('L1 group') or '').strip()
         if not name:
-            row['Group type'] = ''
+            row['L1 group type'] = ''
             continue
         g = groups[name]
-        row['Group type'] = group_type_string(g['types'], g['parts'])
+        row['L1 group type'] = group_type_string(g['types'], g['parts'])
 
 
 def run_grouping(data, now=None):
@@ -210,10 +205,8 @@ def run_grouping(data, now=None):
         row = rows[i]
         for col, val in gmeta['copy'].items():
             row[col] = val
-        row['Name iterative part'] = info.name_iterative
-        row['Label iterative part'] = info.label_iterative
-        row['Reconstructed name'] = info.reconstructed_name
-        row['Reconstructed label'] = info.reconstructed_label
+        row['L1 iter'] = info.name_iterative
+        row['L1 iter label'] = info.label_iterative
         _mark_modified(row, now)
 
     remaining = [i for i in unfilled if i not in extended]
@@ -242,7 +235,7 @@ def print_summary(data):
           % (len(rows), len(grouped), len(singletons)))
     groups = {}
     for r in grouped:
-        groups.setdefault(r['Group'], []).append(r['Variable name'])
+        groups.setdefault(r['L1 group'], []).append(r['Variable name'])
     for gname, members in groups.items():
         print('  Group %-14s members=%d: %s'
               % (gname, len(members), ', '.join(members)))

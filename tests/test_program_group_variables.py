@@ -8,18 +8,12 @@ from src.map import xlsx_io
 T0 = '2026-12-01T10:00:00+01:00'
 
 
-def _filled_row(name, group, prefix, suffix='', kind='numeric-fixed', label=''):
+def _filled_row(name, group, prefix, suffix='', label=''):
     row = map_core.empty_variables_row(name, label, 'text')
-    row['Group'] = group
-    row['Group size'] = '2'
-    row['Group members'] = '2'
-    row['Group score'] = '1.00'
-    row['Name common prefix'] = prefix
-    row['Name common suffix'] = suffix
-    row['Name iterative kind'] = kind
-    row['Label common prefix'] = ''
-    row['Label common suffix'] = ''
-    row['Pattern leakage'] = '0'
+    row['L1 group'] = group
+    row['L1 group score'] = '1.00'
+    row['L1 group name'] = map_core.l1_group_name(prefix, suffix)
+    row['L1 group label'] = map_core.l1_group_label('', '')
     return row
 
 
@@ -33,9 +27,9 @@ def test_run_grouping_fresh_groups_everything():
     data, warnings = pgroup.run_grouping(data, now=T0)
     assert warnings == []
     assert data.variables[0]['Weight'] == '1'
-    assert data.variables[0]['Group'] == 'DataCollection'
-    assert data.variables[1]['Group'] == 'DataCollection'
-    assert data.variables[2]['Group'] == ''  # singleton
+    assert data.variables[0]['L1 group'] == 'DataCollection'
+    assert data.variables[1]['L1 group'] == 'DataCollection'
+    assert data.variables[2]['L1 group'] == ''  # singleton
     assert data.variables[0]['First discovered'] == T0
 
 
@@ -48,9 +42,9 @@ def test_run_grouping_sets_grid_group_type():
     ]
     data, warnings = pgroup.run_grouping(data, now=T0)
     assert warnings == []
-    assert data.variables[0]['Group type'] == 'grid-001,002'
-    assert data.variables[1]['Group type'] == 'grid-001,002'
-    assert data.variables[2]['Group type'] == ''  # singleton
+    assert data.variables[0]['L1 group type'] == 'grid-001,002'
+    assert data.variables[1]['L1 group type'] == 'grid-001,002'
+    assert data.variables[2]['L1 group type'] == ''  # singleton
 
 
 def test_run_grouping_sets_multi_punch_group_type():
@@ -61,9 +55,9 @@ def test_run_grouping_sets_multi_punch_group_type():
     ]
     data, warnings = pgroup.run_grouping(data, now=T0)
     assert warnings == []
-    assert data.variables[0]['Group'] == 'CheckAll'
-    assert data.variables[0]['Group type'] == 'multi-punch-1,2'
-    assert data.variables[1]['Group type'] == 'multi-punch-1,2'
+    assert data.variables[0]['L1 group'] == 'CheckAll'
+    assert data.variables[0]['L1 group type'] == 'multi-punch-1,2'
+    assert data.variables[1]['L1 group type'] == 'multi-punch-1,2'
 
 
 def test_run_grouping_sets_block_group_type_for_mixed_existing_group():
@@ -73,13 +67,13 @@ def test_run_grouping_sets_block_group_type_for_mixed_existing_group():
         _filled_row('X_2', 'X', 'X_'),
     ]
     data.variables[0]['Type'] = 'numeric'
-    data.variables[0]['Name iterative part'] = '1'
+    data.variables[0]['L1 iter'] = '1'
     data.variables[1]['Type'] = 'text'
-    data.variables[1]['Name iterative part'] = '2'
+    data.variables[1]['L1 iter'] = '2'
     data, warnings = pgroup.run_grouping(data, now=T0)
     assert warnings == []
-    assert data.variables[0]['Group type'] == 'block-1,2'
-    assert data.variables[1]['Group type'] == 'block-1,2'
+    assert data.variables[0]['L1 group type'] == 'block-1,2'
+    assert data.variables[1]['L1 group type'] == 'block-1,2'
 
 
 def test_run_grouping_partial_extends_existing_group():
@@ -91,10 +85,29 @@ def test_run_grouping_partial_extends_existing_group():
     ]
     data, warnings = pgroup.run_grouping(data, now=T0)
     assert warnings == []
-    assert data.variables[0]['Group'] == 'DataCollection'  # untouched
-    assert data.variables[1]['Group'] == 'DataCollection'  # untouched
-    assert data.variables[2]['Group'] == 'DataCollection'
-    assert data.variables[2]['Name iterative part'] == '003'
+    assert data.variables[0]['L1 group'] == 'DataCollection'  # untouched
+    assert data.variables[1]['L1 group'] == 'DataCollection'  # untouched
+    assert data.variables[2]['L1 group'] == 'DataCollection'
+    assert data.variables[2]['L1 iter'] == '003'
+
+
+def test_run_grouping_partial_extends_after_xlsx_roundtrip(tmp_path):
+    data = map_core.new_map()
+    data.variables = [
+        map_core.empty_variables_row('DataCollection_001', 'A', 'numeric'),
+        map_core.empty_variables_row('DataCollection_002', 'B', 'numeric'),
+    ]
+    pgroup.run_grouping(data, now=T0)
+    path = tmp_path / 'map.xlsx'
+    xlsx_io.save_map(str(path), data)
+
+    loaded = xlsx_io.load_map(str(path))
+    loaded.variables.append(
+        map_core.empty_variables_row('DataCollection_003', 'C', 'numeric'))
+    pgroup.run_grouping(loaded, now=T0)
+
+    assert loaded.variables[2]['L1 group'] == 'DataCollection'
+    assert loaded.variables[2]['L1 iter'] == '003'
 
 
 def test_run_grouping_struggles_produces_warning():
@@ -109,7 +122,7 @@ def test_run_grouping_struggles_produces_warning():
     assert 'Mystery' in warnings[0][0]
     assert warnings[0][1] == [0, 1]
     # The unfilled row is not extended into the unexplained group.
-    assert data.variables[2]['Group'] == ''
+    assert data.variables[2]['L1 group'] == ''
 
 
 def test_entry_point_writes_issues_to_map(tmp_path, monkeypatch):

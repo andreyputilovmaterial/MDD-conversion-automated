@@ -1,9 +1,9 @@
-"""Wording for the ``Group type`` column of the conversion map.
+"""Wording for the ``L1 group type`` column of the conversion map.
 
 This mirrors :mod:`type_string.spss_type_string`: the group type is a base
 wording (``multi-punch`` / ``grid`` / ``block``) followed by a ``-`` and a
 whitespace-free, lossless slug that lists every value the group's members take
-in the ``Name iterative part`` column, e.g.::
+in the ``L1 iter`` column, e.g.::
 
     grid-001,002,003,004,005,006,007,008,009,010,011,012,098
 
@@ -60,11 +60,11 @@ def group_type_base(member_types):
 
 
 def group_type_string(member_types, member_iterative_parts):
-    """Return the ``Group type`` wording for one group.
+    """Return the ``L1 group type`` wording for one group.
 
     ``member_types`` is an iterable of the ``Type`` strings of every member and
-    ``member_iterative_parts`` is the matching iterable of ``Name iterative part``
-    values (same length/order). Empty iterative parts are skipped; the remaining
+    ``member_iterative_parts`` is the matching iterable of ``L1 iter`` values
+    (same length/order). Empty iterative parts are skipped; the remaining
     parts are de-duplicated and listed in a deterministic order.
     """
     base = group_type_base(member_types)

@@ -20,13 +20,17 @@ from datetime import datetime
 # columns by *name*, but this order is what gets written to the file.
 VARIABLES_COLS = [
     'Variable name', 'Label', 'Type', 'Weight',
-    'Group', 'Group type', 'Group size', 'Group members', 'Group score',
-    'Name common prefix', 'Name common suffix', 'Name iterative part',
-    'Name iterative kind',
-    'Label common prefix', 'Label common suffix', 'Label iterative part',
-    'Reconstructed name', 'Reconstructed label', 'Pattern leakage',
+    'L1 group', 'L1 group type', 'L1 group score',
+    'L1 group name', 'L1 iter',
+    'L1 group label', 'L1 iter label',
     'Status', 'First discovered', 'First modified', 'Issues',
 ]
+
+# Separators that combine the raw common prefix/suffix into the single
+# ``L1 group name`` / ``L1 group label`` cells. They must be reversible so a
+# partially-filled map can be re-split when extending an existing group.
+L1_NAME_SEP = '[L1]'
+L1_LABEL_SEP = ' - {L1} - '
 
 # The default per-row ``Weight``. Blank weights are treated as 1 everywhere, and
 # the map is normalised to store ``'1'`` explicitly so the column is never blank.
@@ -92,6 +96,40 @@ def empty_variables_row(name='', label='', typ='', weight=DEFAULT_WEIGHT):
     row['Type'] = typ
     row['Weight'] = normalise_weight(weight)
     return row
+
+
+def l1_group_name(prefix, suffix):
+    """Return the ``L1 group name`` cell: ``Prefix[L1]Suffix``."""
+    return '%s%s%s' % (prefix, L1_NAME_SEP, suffix)
+
+
+def split_l1_group_name(value):
+    """Reverse :func:`l1_group_name` into ``(prefix, suffix)``.
+
+    A value without the separator is returned whole as the prefix (suffix ``''``).
+    """
+    value = value or ''
+    prefix, sep, suffix = value.partition(L1_NAME_SEP)
+    if not sep:
+        return value, ''
+    return prefix, suffix
+
+
+def l1_group_label(prefix, suffix):
+    """Return the ``L1 group label`` cell: ``Prefix - {L1} - Suffix``."""
+    return '%s%s%s' % (prefix, L1_LABEL_SEP, suffix)
+
+
+def split_l1_group_label(value):
+    """Reverse :func:`l1_group_label` into ``(prefix, suffix)``.
+
+    A value without the separator is returned whole as the prefix (suffix ``''``).
+    """
+    value = value or ''
+    prefix, sep, suffix = value.partition(L1_LABEL_SEP)
+    if not sep:
+        return value, ''
+    return prefix, suffix
 
 
 def merge_orders(existing, current):

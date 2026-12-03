@@ -25,8 +25,8 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
     wording is defined.
   - `src/type_string/group_type_string.py` — pure module:
     `group_type_string(member_types, member_iterative_parts)` +
-    `parse_group_type_string`, the single place where the `Group type` column wording
-    is defined.
+    `parse_group_type_string`, the single place where the `L1 group type` column
+    wording is defined.
   - `src/program_spss_read_vars.py` — CLI entry point for the `spss_read_vars` program;
     reads `.sav` metadata with `pyreadstat` and merges it into the map.
   - `src/map/map_core.py` — pure conversion-map data model + `merge_orders` (position-
@@ -66,18 +66,30 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   or `0`+`1` = `1/0`) gets the fixed wording `numeric-code-catflag` instead of the
   generic `numeric-codes-...` slug. This deliberately collapses the various flag
   label texts into one string (an intentional exception to the uniqueness rule).
-- The `Group type` column is derived **after** group names are assigned (a post
+- The `L1 group type` column is derived **after** group names are assigned (a post
   step in `run_grouping`), and its wording lives in
   `src/type_string/group_type_string.py`. It mirrors the variable `Type` slug: a
   base wording (`multi-punch` when every member is `numeric-code-catflag`,
   `grid` when all members share one `Type`, `block` when they mix) followed by
-  `-` and a lossless, comma-separated slug of every `Name iterative part` value
+  `-` and a lossless, comma-separated slug of every `L1 iter` value
   in the group (e.g. `grid-001,002,003`, `multi-punch-1,2`). `block` is not
   reachable today (grouping only ever groups rows of one `Type`) but the code
   already handles it for the planned configurable mixed-type grouping.
+- The grouping columns were rearranged to the L1 naming scheme (2026-12-03):
+  `L1 group`, `L1 group type`, `L1 group score`, `L1 group name`, `L1 iter`,
+  `L1 group label`, `L1 iter label`. `L1 group name` combines the raw name common
+  prefix/suffix as ``Prefix[L1]Suffix`` and `L1 group label` combines the label
+  common prefix/suffix as ``Prefix - {L1} - Suffix``; both formats live in
+  `map_core` (`l1_group_name`/`split_l1_group_name` and
+  `l1_group_label`/`split_l1_group_label`) and are reversible so a partially
+  filled map can be re-split when extending an existing group. `Group size`,
+  `Group members`, `Name iterative kind`, `Reconstructed name`,
+  `Reconstructed label`, and `Pattern leakage` were dropped; the iterative kind is
+  now re-derived from the members' `L1 iter` values via
+  `grouping_core.iterative_kind_of` instead of being stored.
 - The conversion map is the single source of truth; it is updated **in place** and
   nothing is removed. `Status` is `new`/`current`/`historic`; "unfilled" means an empty
-  `Group` cell (the `group` program fills only those). Timestamps are TZ-aware ISO
+  `L1 group` cell (the `group` program fills only those). Timestamps are TZ-aware ISO
   strings. Order merge: current-SPSS rows keep SPSS order; historic rows are slotted
   next to their old neighbours (anchor-based, no LCS needed because names are unique).
 - `grouping_core` scores a candidate with a single statistical signal (no hardcoded
@@ -94,25 +106,26 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   `W_REACH * evidence * (leakage / support)` -- scaled to the evidence and to the
   leakage fraction (not a fixed per-row charge) -- so a large but type-mixed family
   (e.g. QA1 raw items vs. derived nets) is only mildly discounted.
-- Group names are unique per (common prefix, common suffix): ``Group``/``base`` is
-  ``strip_trailing_separators(prefix) + suffix`` (``group_base``), so two patterns
-  that share a prefix but differ in suffix (e.g. ``QA1_Nets_*_000`` vs
-  ``QA1_Nets_*_001``) stay distinct groups instead of collapsing into one name.
+- Group names (the ``L1 group`` column) are unique per (common prefix, common
+  suffix): ``base`` is ``strip_trailing_separators(prefix) + suffix``
+  (``group_base``), so two patterns that share a prefix but differ in suffix
+  (e.g. ``QA1_Nets_*_000`` vs ``QA1_Nets_*_001``) stay distinct groups instead
+  of collapsing into one name.
 - ``detect_groups`` raises a ``ValueError`` on duplicate variable names (an
   integrity error), because a group of identical names would have no unique
   iterative part.
 - `xlsx_io.save_map` applies a fixed visual layout on every save: overview columns
   `Key`/`Value` = 27.86/102.86 wide with a 1.5x bold header row; variables columns
-  name/label/type/weight/group = 32.14/40.00/13.57/8.71/28.57 wide with a 1.5x bold
-  header; every computed column after `Group` is 13.57 wide with grey (`#888888`)
-  text (no background fill) on both header and data cells. The `variables` header
-  row is also frozen (`freeze_panes = 'A2'`) so it stays visible when scrolling.
+  name/label/type/weight/L1 group = 32.14/40.00/13.57/8.71/28.57 wide with a 1.5x
+  bold header; every computed column after `L1 group` is 13.57 wide with grey
+  (`#888888`) text (no background fill) on both header and data cells. The
+  `variables` header row is also frozen (`freeze_panes = 'A2'`) so it stays visible
+  when scrolling.
 - The `Weight` column defaults to `1`: blank weights are normalised to `'1'` when a
   row is created (`map_core.empty_variables_row`) and when a map is loaded
-  (`xlsx_io.load_map`), so the saved map never leaves that column blank. `Group size`
-  is the cumulative weight of a group's members (`weighted_size` = sum of member
-  weights) while `Group members` is the raw member count (`member_count` = number of
-  rows); with the default weight of `1` the two numbers coincide.
+  (`xlsx_io.load_map`), so the saved map never leaves that column blank. The
+  per-group `weighted_size`/`member_count` aggregates are still computed internally
+  for scoring/sorting, but they are no longer stored as map columns.
 - CLI paths (`--map`, `--input`) are resolved to absolute paths with `os.path.abspath`
   immediately at argument-parse time, so every logged path and the stored source path
   is a full resolved path (never a bare `./xxx.xlsx`). Only the final success line is
@@ -126,8 +139,9 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
 - The legacy SPSS `dmsrun` conversion (`run_spss_convert.bat` / `RawSPSSConvert.dms`)
   remains separate from the pinliner bundle; `spss_read_vars` covers the simpler
   read-variable-metadata case but not the full raw-conversion flow.
-- Extending an existing group to a new row copies the group's stored aggregate columns
-  (`Group size`/`Group members`/`Group score`) verbatim, so those counts are not
-  recomputed for the added member. Revisit if per-group aggregate accuracy is needed.
+- Extending an existing group to a new row copies the group's stored group-level
+  cells (`L1 group`, `L1 group score`, `L1 group name`, `L1 group label`) verbatim,
+  so the score/pattern are not recomputed for the added member. Revisit if per-group
+  score accuracy is needed.
 
 

@@ -15,14 +15,14 @@ Both programs read and write the **same** `.xlsx` file, called the *conversion m
 - `overview` — basic info: the source `.sav` file name, its fully resolved path, and
   the time the map was last updated.
 - `variables` — one row per variable, with identity columns (`Variable name`,
-  `Label`, `Type`, `Weight`), grouping columns (`Group`, `Group type`,
-  `Group size`, …), and tracking columns
+  `Label`, `Type`, `Weight`), grouping columns (`L1 group`, `L1 group type`,
+  `L1 group score`, `L1 group name`, `L1 iter`, `L1 group label`,
+  `L1 iter label`), and tracking columns
   (`Status`, `First discovered`, `First modified`, `Issues`).
 
-`Weight` defaults to `1` (a blank cell is treated as `1`). Among the grouping
-columns, `Group size` is the cumulative weight of a group's members and
-`Group members` is the number of member rows; with the default weight of `1`
-these two numbers coincide.
+`Weight` defaults to `1` (a blank cell is treated as `1`). `L1 group name`
+records the group's name pattern (`Prefix[L1]Suffix`) and `L1 group label`
+records the label pattern (`Prefix - {L1} - Suffix`).
 
 The map is updated **in place** (nothing is removed). New variables are inserted at
 their SPSS position rather than appended, and variables that disappeared from the

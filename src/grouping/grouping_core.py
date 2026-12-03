@@ -42,7 +42,6 @@ W_REACH = 0.2     # penalty per leaked row (matches pattern, different Type)
 
 SCORE_THRESHOLD = 4.0
 MIN_MEMBERS = 2
-GV_PREFIX = ".gv"  # MDD grid-variable prefix for the reconstructed suffix
 
 
 @dataclass(frozen=True)
@@ -68,8 +67,6 @@ class Group:
 class MemberInfo:
     name_iterative: str
     label_iterative: str
-    reconstructed_name: str
-    reconstructed_label: str
 
 
 @dataclass(frozen=True)
@@ -102,6 +99,30 @@ def atoms_to_str(atoms):
     return ''.join(v for _k, v in atoms)
 
 
+def iterative_kind_of(parts):
+    """Classify a group's iterative kind from its member iterative values.
+
+    Mirrors the ``kind`` computed while scoring a candidate: purely digit values
+    are ``numeric`` (``numeric-fixed`` when every value has the same length),
+    purely letter values are ``alphabetic``, and anything else is ``mixed``.
+    Empty values are ignored; an empty set is ``mixed``.
+    """
+    parts = [p for p in parts if p is not None]
+    parts = [str(p).strip() for p in parts]
+    parts = [p for p in parts if p]
+    if not parts:
+        return 'mixed'
+    middles = [tokenize(p) for p in parts]
+    all_digit = all(a[0] == 'digit' for mid in middles for a in mid)
+    all_letter = all(a[0] == 'letter' for mid in middles for a in mid)
+    if all_digit:
+        lengths = [len(p) for p in parts]
+        return 'numeric-fixed' if len(set(lengths)) == 1 else 'numeric'
+    if all_letter:
+        return 'alphabetic'
+    return 'mixed'
+
+
 def common_prefix_chars(strings):
     m = min((len(s) for s in strings), default=0)
     for i in range(m):
@@ -124,18 +145,6 @@ def strip_trailing_separators(s):
     while s and not s[-1].isalnum():
         s = s[:-1]
     return s
-
-
-def reconstruct_name(prefix, middle, suffix):
-    base = strip_trailing_separators(prefix)
-    out = base + '[' + middle + ']'
-    if suffix:
-        out += GV_PREFIX + suffix
-    return out
-
-
-def reconstruct_label(prefix, middle, suffix):
-    return prefix + '{' + middle + '}' + suffix
 
 
 def group_base(prefix, suffix):
@@ -350,27 +359,25 @@ def describe_member(group, name, label):
     end = len(label) - len(group.label_common_suffix) if group.label_common_suffix else len(label)
     if end < start:
         end = start
-    label_prefix = label[:start]
     label_middle = label[start:end]
-    label_suffix = label[end:]
 
     return MemberInfo(
         name_iterative=middle,
         label_iterative=label_middle,
-        reconstructed_name=reconstruct_name(group.prefix, middle, group.suffix),
-        reconstructed_label=reconstruct_label(label_prefix, label_middle, label_suffix),
     )
 
 
 def group_from_columns(base, prefix, suffix, iterative_kind,
                        label_prefix='', label_suffix=''):
-    """Reconstruct a lightweight :class:`Group` from the columns stored in the map.
+    """Reconstruct a lightweight :class:`Group` from already-stored grouping data.
 
-    The conversion map stores ``Name common prefix`` / ``Name common suffix`` /
-    ``Name iterative kind`` (and the label equivalents) per row; this rebuilds
-    just enough of a :class:`Group` so :func:`fit_group` and
-    :func:`describe_member` can be reused against it. Aggregate fields
-    (``score``, ``weighted_size``, ...) are not meaningful here and are zeroed.
+    ``base`` is the ``L1 group`` value, ``prefix``/``suffix`` the name common
+    parts recovered from ``L1 group name``, ``label_prefix``/``label_suffix`` the
+    label common parts recovered from ``L1 group label``, and ``iterative_kind``
+    the kind derived from the members' ``L1 iter`` values. This rebuilds just
+    enough of a :class:`Group` so :func:`fit_group` and :func:`describe_member`
+    can be reused against it. Aggregate fields (``score``, ``weighted_size``,
+    ...) are not meaningful here and are zeroed.
     """
     return Group(
         base=base,

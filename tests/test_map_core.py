@@ -89,3 +89,27 @@ def test_now_iso_includes_tz_offset():
     ts = map_core.now_iso()
     # ISO 8601 with a +HH:MM / -HH:MM offset (or Z).
     assert '+' in ts or ts.endswith('Z') or '-' in ts[10:]
+
+
+def test_l1_group_name_round_trips():
+    assert map_core.l1_group_name('DataCollection_', '_000') == \
+        'DataCollection_[L1]_000'
+    assert map_core.split_l1_group_name('DataCollection_[L1]_000') == \
+        ('DataCollection_', '_000')
+
+
+def test_split_l1_group_name_without_separator():
+    assert map_core.split_l1_group_name('DataCollection') == ('DataCollection', '')
+    assert map_core.split_l1_group_name('') == ('', '')
+
+
+def test_l1_group_label_round_trips():
+    assert map_core.l1_group_label('How much ', ' - agree') == \
+        'How much  - {L1} -  - agree'
+    assert map_core.split_l1_group_label('How much  - {L1} -  - agree') == \
+        ('How much ', ' - agree')
+
+
+def test_split_l1_group_label_without_separator():
+    assert map_core.split_l1_group_label('Some label') == ('Some label', '')
+    assert map_core.split_l1_group_label('') == ('', '')

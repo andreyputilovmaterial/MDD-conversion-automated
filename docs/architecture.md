@@ -8,12 +8,14 @@ sheets:
 - `overview` — key/value pairs: source `.sav` file name, its fully resolved path, and
   the last-update time.
 - `variables` — one row per variable. Identity columns (`Variable name`, `Label`,
-  `Type`, `Weight`) are followed by the grouping columns and the tracking columns
+  `Type`, `Weight`) are followed by the grouping columns (`L1 group`,
+  `L1 group type`, `L1 group score`, `L1 group name`, `L1 iter`,
+  `L1 group label`, `L1 iter label`) and the tracking columns
   (`Status`, `First discovered`, `First modified`, `Issues`).
 
-`Weight` defaults to `1` (blank = `1`). In the grouping columns, `Group size` is the
-cumulative weight of the group's members and `Group members` is the raw number of
-member rows; the two coincide when every weight is `1`.
+`Weight` defaults to `1` (blank = `1`). `L1 group name` records the group's name
+pattern (`Prefix[L1]Suffix`) and `L1 group label` records the label pattern
+(`Prefix - {L1} - Suffix`).
 
 `spss_read_vars` reads an SPSS `.sav` file's variable metadata with `pyreadstat`,
 derives the `Type` wording via `src/type_string/spss_type_string.type_string`, and
@@ -22,7 +24,7 @@ their SPSS position and variables absent from the current file are marked `histo
 The merge/ordering logic lives in `src/map/map_core.merge_orders`.
 
 `group` reads the map's `variables` sheet, runs `src/grouping/grouping_core.detect_groups`,
-writes the grouping columns back, and then derives the `Group type` string
+writes the grouping columns back, and then derives the `L1 group type` string
 (`src/type_string/group_type_string.py`) for every grouped row. On a fresh map it
 groups every row; on a partially filled map it only fills the unfilled rows
 (extending existing groups where a new row clearly fits). Existing groups with no
@@ -38,7 +40,7 @@ the `Issues` column.
 - `src/type_string/spss_type_string.py` — the `Type` column wording, including the
   value-label codes appended as a whitespace-free, lossless slug
   (e.g. `numeric-codes-1=Male,2=Female`).
-- `src/type_string/group_type_string.py` — the `Group type` column wording, mirroring
+- `src/type_string/group_type_string.py` — the `L1 group type` column wording, mirroring
   the variable `Type` slug (e.g. `grid-001,002,…`, `multi-punch-1,2`, `block-…`).
 
 ## Submodules (`.gitmodules`)

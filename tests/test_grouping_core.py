@@ -127,3 +127,24 @@ def test_duplicate_variable_names_raise():
             ('Foo_002', '', 'text')]
     with pytest.raises(ValueError):
         grouping_core.detect_groups(rows)
+
+
+def test_iterative_kind_of_numeric_fixed():
+    assert grouping_core.iterative_kind_of(['001', '002', '003']) == 'numeric-fixed'
+
+
+def test_iterative_kind_of_numeric_variable_width():
+    assert grouping_core.iterative_kind_of(['1', '10', '100']) == 'numeric'
+
+
+def test_iterative_kind_of_alphabetic():
+    assert grouping_core.iterative_kind_of(['A', 'B', 'C']) == 'alphabetic'
+
+
+def test_iterative_kind_of_mixed():
+    assert grouping_core.iterative_kind_of(['A1', 'B2']) == 'mixed'
+
+
+def test_iterative_kind_of_ignores_empty_and_blank():
+    assert grouping_core.iterative_kind_of(['', '001', None]) == 'numeric-fixed'
+    assert grouping_core.iterative_kind_of([]) == 'mixed'

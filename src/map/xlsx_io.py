@@ -25,17 +25,17 @@ else:
 _OVERVIEW_COL_WIDTHS = [27.86, 102.86]  # 200 px, 725 px
 
 # Variables sheet: the first five columns ("Variable name", "Label", "Type",
-# "Weight", "Group").
+# "Weight", "L1 group").
 _VARIABLES_COL_WIDTHS = [32.14, 40.00, 13.57, 8.71, 28.57]
 # 230 px, 285 px, 100 px, 66 px, 205 px
 
-# Every column after "Group" is a computed column: one fixed width, and grey text.
+# Every column after "L1 group" is a computed column: one fixed width, and grey text.
 _COMPUTED_COL_WIDTH = 13.57   # 100 px
 
 # Excel's default row height is 15 points; the header row is 1.5x that.
 _HEADER_ROW_HEIGHT = 15.0 * 1.5
 
-# The columns after "Group" hold computed/derived values; their text is drawn in
+# The columns after "L1 group" hold computed/derived values; their text is drawn in
 # a mid grey (#888888) on both the header cell and every data cell (no fill).
 _COMPUTED_COL_FONT = 'FF888888'
 
@@ -119,9 +119,9 @@ def _apply_overview_formatting(ws, openpyxl):
 def _apply_variables_formatting(ws, openpyxl):
     """Apply column widths, header height, bold header and grey computed columns.
 
-    The columns after ``Group`` (from ``Group type`` on) hold computed values, so
-    their text is drawn in grey on both the header and every data cell (no
-    background fill).
+    The columns after ``L1 group`` (from ``L1 group type`` on) hold computed
+    values, so their text is drawn in grey on both the header and every data
+    cell (no background fill).
     """
     get_column_letter = openpyxl.utils.get_column_letter
     for i, width in enumerate(_VARIABLES_COL_WIDTHS):
