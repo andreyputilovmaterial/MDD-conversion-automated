@@ -110,6 +110,28 @@ def test_run_grouping_partial_extends_after_xlsx_roundtrip(tmp_path):
     assert loaded.variables[2]['L1 iter'] == '003'
 
 
+def test_run_grouping_partial_extends_label_from_members():
+    data = map_core.new_map()
+    data.variables = [
+        _filled_row('M5_001', 'M5', 'M5_', label='M5 - Trust - agree'),
+        _filled_row('M5_002', 'M5', 'M5_', label='M5 - Value - agree'),
+        map_core.empty_variables_row('M5_003', 'M5 - Fun - agree', 'numeric'),
+    ]
+    data.variables[0]['L1 iter'] = '001'
+    data.variables[0]['L1 iter label'] = 'Trust'
+    data.variables[0]['L1 group label'] = 'M5 - {L1} - agree'
+    data.variables[1]['L1 iter'] = '002'
+    data.variables[1]['L1 iter label'] = 'Value'
+    data.variables[1]['L1 group label'] = 'M5 - {L1} - agree'
+
+    data, warnings = pgroup.run_grouping(data, now=T0)
+    assert warnings == []
+    assert data.variables[2]['L1 group'] == 'M5'
+    assert data.variables[2]['L1 iter'] == '003'
+    assert data.variables[2]['L1 iter label'] == 'Fun'
+    assert data.variables[2]['L1 group label'] == 'M5 - {L1} - agree'
+
+
 def test_run_grouping_struggles_produces_warning():
     data = map_core.new_map()
     data.variables = [

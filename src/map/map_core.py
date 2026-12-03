@@ -13,6 +13,7 @@ The actual xlsx read/write lives in :mod:`map.xlsx_io` (which imports
 ``openpyxl`` lazily, exactly like ``pyreadstat`` is imported lazily elsewhere).
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -26,11 +27,12 @@ VARIABLES_COLS = [
     'Status', 'First discovered', 'First modified', 'Issues',
 ]
 
-# Separators that combine the raw common prefix/suffix into the single
-# ``L1 group name`` / ``L1 group label`` cells. They must be reversible so a
-# partially-filled map can be re-split when extending an existing group.
+# ``L1 group name`` keeps the raw name common prefix/suffix around a reversible
+# marker, so a partially-filled map can re-split it when extending an existing
+# group. The label counterpart (``l1_group_label``) is display-only: it strips
+# the common ``:`` / ``-`` separators before joining, so it is not reversible
+# and the label common parts are re-derived from member labels on extension.
 L1_NAME_SEP = '[L1]'
-L1_LABEL_SEP = ' - {L1} - '
 
 # The default per-row ``Weight``. Blank weights are treated as 1 everywhere, and
 # the map is normalised to store ``'1'`` explicitly so the column is never blank.
@@ -115,21 +117,37 @@ def split_l1_group_name(value):
     return prefix, suffix
 
 
+_LABEL_TRAILING_SEP = re.compile(r'\s*[:-]\s*$')
+_LABEL_LEADING_SEP = re.compile(r'^\s*[:-]\s*')
+
+
+def _strip_trailing_label_sep(s):
+    """Remove a trailing common separator (``:`` / ``-``) and its whitespace."""
+    return _LABEL_TRAILING_SEP.sub('', (s or '')).rstrip()
+
+
+def _strip_leading_label_sep(s):
+    """Remove a leading common separator (``:`` / ``-``) and its whitespace."""
+    return _LABEL_LEADING_SEP.sub('', (s or '')).lstrip()
+
+
 def l1_group_label(prefix, suffix):
-    """Return the ``L1 group label`` cell: ``Prefix - {L1} - Suffix``."""
-    return '%s%s%s' % (prefix, L1_LABEL_SEP, suffix)
+    """Return the ``L1 group label`` cell: ``Prefix - {L1} - Suffix``.
 
-
-def split_l1_group_label(value):
-    """Reverse :func:`l1_group_label` into ``(prefix, suffix)``.
-
-    A value without the separator is returned whole as the prefix (suffix ``''``).
+    The common ``:`` / ``-`` separators are stripped from the end of ``prefix``
+    and the start of ``suffix`` before joining, so they are never doubled (e.g.
+    ``Previx -  - {L1} - suffix`` collapses to ``Previx - {L1} - suffix``). A
+    blank suffix (or prefix) drops its adjacent `` - `` separator.
     """
-    value = value or ''
-    prefix, sep, suffix = value.partition(L1_LABEL_SEP)
-    if not sep:
-        return value, ''
-    return prefix, suffix
+    prefix = _strip_trailing_label_sep(prefix)
+    suffix = _strip_leading_label_sep(suffix)
+    if prefix and suffix:
+        return '%s - {L1} - %s' % (prefix, suffix)
+    if prefix:
+        return '%s - {L1}' % prefix
+    if suffix:
+        return '{L1} - %s' % suffix
+    return '{L1}'
 
 
 def merge_orders(existing, current):

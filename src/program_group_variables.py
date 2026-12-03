@@ -25,8 +25,8 @@ import sys
 if __package__:
     # package context: `python -m src.program_group_variables`, or imported via the pinliner bundle
     from .grouping.grouping_core import (
-        detect_groups, describe_member, fit_group, group_from_columns,
-        iterative_kind_of,
+        common_prefix_chars, common_suffix_chars, detect_groups,
+        describe_member, fit_group, group_from_columns, iterative_kind_of,
     )
     from .type_string.group_type_string import group_type_string
     from .map import map_core
@@ -34,8 +34,8 @@ if __package__:
 else:
     # flat context: inlined with no parent package
     from grouping.grouping_core import (
-        detect_groups, describe_member, fit_group, group_from_columns,
-        iterative_kind_of,
+        common_prefix_chars, common_suffix_chars, detect_groups,
+        describe_member, fit_group, group_from_columns, iterative_kind_of,
     )
     from type_string.group_type_string import group_type_string
     from map import map_core
@@ -104,19 +104,23 @@ def _collect_existing_groups(rows):
         g['iters'].append((row.get('L1 iter') or '').strip())
         name_prefix, name_suffix = map_core.split_l1_group_name(
             row.get('L1 group name'))
-        label_prefix, label_suffix = map_core.split_l1_group_label(
-            row.get('L1 group label'))
         g.setdefault('prefix', name_prefix)
         g.setdefault('suffix', name_suffix)
-        g.setdefault('label_prefix', label_prefix)
-        g.setdefault('label_suffix', label_suffix)
         g.setdefault('copy', {
             'L1 group': name,
             'L1 group score': row.get('L1 group score', ''),
             'L1 group name': row.get('L1 group name', ''),
-            'L1 group label': row.get('L1 group label', ''),
         })
     for gmeta in groups.values():
+        labels = [rows[i].get('Label', '') for i in gmeta['indices']]
+        lcp = common_prefix_chars(labels)
+        lcs = common_suffix_chars(labels)
+        label_prefix = labels[0][:lcp]
+        label_suffix = labels[0][len(labels[0]) - lcs:] if lcs else ''
+        gmeta['label_prefix'] = label_prefix
+        gmeta['label_suffix'] = label_suffix
+        gmeta['copy']['L1 group label'] = map_core.l1_group_label(
+            label_prefix, label_suffix)
         gmeta['iterative_kind'] = iterative_kind_of(gmeta['iters'])
     return groups
 

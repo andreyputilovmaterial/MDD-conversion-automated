@@ -78,11 +78,13 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
 - The grouping columns were rearranged to the L1 naming scheme (2026-12-03):
   `L1 group`, `L1 group type`, `L1 group score`, `L1 group name`, `L1 iter`,
   `L1 group label`, `L1 iter label`. `L1 group name` combines the raw name common
-  prefix/suffix as ``Prefix[L1]Suffix`` and `L1 group label` combines the label
-  common prefix/suffix as ``Prefix - {L1} - Suffix``; both formats live in
-  `map_core` (`l1_group_name`/`split_l1_group_name` and
-  `l1_group_label`/`split_l1_group_label`) and are reversible so a partially
-  filled map can be re-split when extending an existing group. `Group size`,
+  prefix/suffix as ``Prefix[L1]Suffix`` (reversible via
+  `map_core.l1_group_name`/`split_l1_group_name`), while `L1 group label` is a
+  display-only ``Prefix - {L1} - Suffix`` that strips the common ``:``/``-``
+  separators before joining and drops a blank prefix/suffix's adjacent `` - ``.
+  Because the label cell is not reversible, extending a group re-derives the label
+  common prefix/suffix from the members' ``Label`` values
+  (`grouping_core.common_prefix_chars`/`common_suffix_chars`). `Group size`,
   `Group members`, `Name iterative kind`, `Reconstructed name`,
   `Reconstructed label`, and `Pattern leakage` were dropped; the iterative kind is
   now re-derived from the members' `L1 iter` values via

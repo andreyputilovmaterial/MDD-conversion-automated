@@ -103,13 +103,20 @@ def test_split_l1_group_name_without_separator():
     assert map_core.split_l1_group_name('') == ('', '')
 
 
-def test_l1_group_label_round_trips():
+def test_l1_group_label_strips_separators_and_joins():
+    assert map_core.l1_group_label('Previx - ', ' - suffix') == \
+        'Previx - {L1} - suffix'
+    assert map_core.l1_group_label('Previx :', 'suffix') == \
+        'Previx - {L1} - suffix'
     assert map_core.l1_group_label('How much ', ' - agree') == \
-        'How much  - {L1} -  - agree'
-    assert map_core.split_l1_group_label('How much  - {L1} -  - agree') == \
-        ('How much ', ' - agree')
+        'How much - {L1} - agree'
 
 
-def test_split_l1_group_label_without_separator():
-    assert map_core.split_l1_group_label('Some label') == ('Some label', '')
-    assert map_core.split_l1_group_label('') == ('', '')
+def test_l1_group_label_omits_blank_suffix():
+    assert map_core.l1_group_label('Previx - ', '') == 'Previx - {L1}'
+    assert map_core.l1_group_label('Previx - ', '   ') == 'Previx - {L1}'
+
+
+def test_l1_group_label_omits_blank_prefix():
+    assert map_core.l1_group_label('', ' - suffix') == '{L1} - suffix'
+    assert map_core.l1_group_label('', '') == '{L1}'
