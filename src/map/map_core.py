@@ -18,21 +18,49 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 # Canonical column order of the "variables" sheet. Programs read/write these
-# columns by *name*, but this order is what gets written to the file.
-VARIABLES_COLS = [
-    'Variable name', 'Label', 'Type', 'Weight',
-    'L1 group', 'L1 group type', 'L1 group score',
-    'L1 group name', 'L1 iter',
-    'L1 group label', 'L1 iter label',
-    'Status', 'First discovered', 'First modified', 'Issues',
+# columns by *name*, but this order is what gets written to the file. The
+# grouping columns are repeated once per level; ``variables_columns(max_level)``
+# builds the full header for a map that has been grouped up to ``max_level``.
+IDENTITY_COLS = ['Variable name', 'Label', 'Type', 'Weight']
+
+# Per-level grouping columns, in this fixed order (the first column is the
+# reversible group-name pattern, and the rest describe the group/member).
+GROUPING_COLS = [
+    'group name', 'group label', 'group type',
+    'iter', 'iter label', 'group score',
 ]
+
+TRACKING_COLS = ['Status', 'First discovered', 'First modified', 'Issues']
+
+
+def level_columns(level):
+    """Return the grouping column names for one level (``L{n} …``)."""
+    return ['L%d %s' % (level, name) for name in GROUPING_COLS]
+
+
+def variables_columns(max_level=1):
+    """Return the full ``variables`` header up to ``max_level``."""
+    max_level = max(1, int(max_level))
+    cols = list(IDENTITY_COLS)
+    for level in range(1, max_level + 1):
+        cols.extend(level_columns(level))
+    cols.extend(TRACKING_COLS)
+    return cols
+
+
+VARIABLES_COLS = variables_columns(1)
 
 # ``L1 group name`` keeps the raw name common prefix/suffix around a reversible
 # marker, so a partially-filled map can re-split it when extending an existing
 # group. The label counterpart (``l1_group_label``) is display-only: it strips
 # the common ``:`` / ``-`` separators before joining, so it is not reversible
 # and the label common parts are re-derived from member labels on extension.
-L1_NAME_SEP = '[L1]'
+def level_name_sep(level):
+    """Return the reversible name marker for one level (``[L{n}]``)."""
+    return '[L%d]' % level
+
+
+L1_NAME_SEP = level_name_sep(1)
 
 # The default per-row ``Weight``. Blank weights are treated as 1 everywhere, and
 # the map is normalised to store ``'1'`` explicitly so the column is never blank.
@@ -100,21 +128,32 @@ def empty_variables_row(name='', label='', typ='', weight=DEFAULT_WEIGHT):
     return row
 
 
-def l1_group_name(prefix, suffix):
-    """Return the ``L1 group name`` cell: ``Prefix[L1]Suffix``."""
-    return '%s%s%s' % (prefix, L1_NAME_SEP, suffix)
+def group_name(level, prefix, suffix):
+    """Return the ``L{level} group name`` cell: ``Prefix[L{level}]Suffix``."""
+    return '%s%s%s' % (prefix, level_name_sep(level), suffix)
 
 
-def split_l1_group_name(value):
-    """Reverse :func:`l1_group_name` into ``(prefix, suffix)``.
+def split_group_name(level, value):
+    """Reverse :func:`group_name` into ``(prefix, suffix)``.
 
-    A value without the separator is returned whole as the prefix (suffix ``''``).
+    A value without the level's separator is returned whole as the prefix
+    (suffix ``''``).
     """
     value = value or ''
-    prefix, sep, suffix = value.partition(L1_NAME_SEP)
+    prefix, sep, suffix = value.partition(level_name_sep(level))
     if not sep:
         return value, ''
     return prefix, suffix
+
+
+def l1_group_name(prefix, suffix):
+    """Return the ``L1 group name`` cell: ``Prefix[L1]Suffix``."""
+    return group_name(1, prefix, suffix)
+
+
+def split_l1_group_name(value):
+    """Reverse :func:`l1_group_name` into ``(prefix, suffix)``."""
+    return split_group_name(1, value)
 
 
 _LABEL_TRAILING_SEP = re.compile(r'\s*[:-]\s*$')
@@ -131,8 +170,8 @@ def _strip_leading_label_sep(s):
     return _LABEL_LEADING_SEP.sub('', (s or '')).lstrip()
 
 
-def l1_group_label(prefix, suffix):
-    """Return the ``L1 group label`` cell: ``Prefix - {L1} - Suffix``.
+def group_label(level, prefix, suffix):
+    """Return the ``L{level} group label`` cell: ``Prefix - {L{level}} - Suffix``.
 
     The common ``:`` / ``-`` separators are stripped from the end of ``prefix``
     and the start of ``suffix`` before joining, so they are never doubled (e.g.
@@ -141,13 +180,19 @@ def l1_group_label(prefix, suffix):
     """
     prefix = _strip_trailing_label_sep(prefix)
     suffix = _strip_leading_label_sep(suffix)
+    marker = '{L%d}' % level
     if prefix and suffix:
-        return '%s - {L1} - %s' % (prefix, suffix)
+        return '%s - %s - %s' % (prefix, marker, suffix)
     if prefix:
-        return '%s - {L1}' % prefix
+        return '%s - %s' % (prefix, marker)
     if suffix:
-        return '{L1} - %s' % suffix
-    return '{L1}'
+        return '%s - %s' % (marker, suffix)
+    return marker
+
+
+def l1_group_label(prefix, suffix):
+    """Return the ``L1 group label`` cell: ``Prefix - {L1} - Suffix``."""
+    return group_label(1, prefix, suffix)
 
 
 def merge_orders(existing, current):

@@ -469,13 +469,13 @@ def group_from_columns(base, prefix, suffix, iterative_kind,
                        label_prefix='', label_suffix=''):
     """Reconstruct a lightweight :class:`Group` from already-stored grouping data.
 
-    ``base`` is the ``L1 group`` value, ``prefix``/``suffix`` the name common
-    parts recovered from ``L1 group name``, ``label_prefix``/``label_suffix`` the
-    label common parts recovered from ``L1 group label``, and ``iterative_kind``
-    the kind derived from the members' ``L1 iter`` values. This rebuilds just
-    enough of a :class:`Group` so :func:`fit_group` and :func:`describe_member`
-    can be reused against it. Aggregate fields (``score``, ``weighted_size``,
-    ...) are not meaningful here and are zeroed.
+    ``base`` is the group name value, ``prefix``/``suffix`` the name common
+    parts recovered from the stored ``group name`` pattern, ``label_prefix``/
+    ``label_suffix`` the label common parts recovered from the stored ``group
+    label``, and ``iterative_kind`` the kind derived from the members' ``iter``
+    values. This rebuilds just enough of a :class:`Group` so :func:`fit_group`
+    and :func:`describe_member` can be reused against it. Aggregate fields
+    (``score``, ``weighted_size``, ...) are not meaningful here and are zeroed.
     """
     return Group(
         base=base,

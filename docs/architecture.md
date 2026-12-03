@@ -8,10 +8,12 @@ sheets:
 - `overview` — key/value pairs: source `.sav` file name, its fully resolved path, and
   the last-update time.
 - `variables` — one row per variable. Identity columns (`Variable name`, `Label`,
-  `Type`, `Weight`) are followed by the grouping columns (`L1 group`,
-  `L1 group type`, `L1 group score`, `L1 group name`, `L1 iter`,
-  `L1 group label`, `L1 iter label`) and the tracking columns
-  (`Status`, `First discovered`, `First modified`, `Issues`).
+  `Type`, `Weight`) are followed by the grouping columns (`L1 group name`,
+  `L1 group label`, `L1 group type`, `L1 iter`, `L1 iter label`,
+  `L1 group score`) and the tracking columns
+  (`Status`, `First discovered`, `First modified`, `Issues`). Each additional
+  pass level appends the same six columns prefixed with the next level
+  (`L2 …`, `L3 …`, etc.).
 
 `Weight` defaults to `1` (blank = `1`). `L1 group name` records the group's name
 pattern (`Prefix[L1]Suffix`) and `L1 group label` records the label pattern
@@ -31,6 +33,14 @@ groups every row; on a partially filled map it only fills the unfilled rows
 detectable common prefix/suffix are reported as red console warnings and recorded in
 the `Issues` column.
 
+A `--level L1` (or higher) pass groups the previous level's groups instead of the
+variable names: it reads each row's deepest assigned level (falling back to the
+variable name/label/type), collapses rows that share a group into one synthetic
+row, and runs `detect_groups` on those synthetic rows. A group's weight is
+`1 - (1-w1)(1-w2)…` over its member rows, so a group of weight-1 rows has
+weight 1. The result is written to the next level's columns (`L2 …` for a `L1`
+pass).
+
 ## Module layout
 
 - `src/map/map_core.py` — pure data model and merge/ordering logic (no third-party deps).
@@ -40,8 +50,9 @@ the `Issues` column.
 - `src/type_string/spss_type_string.py` — the `Type` column wording, including the
   value-label codes appended as a whitespace-free, lossless slug
   (e.g. `numeric-codes-1=Male,2=Female`).
-- `src/type_string/group_type_string.py` — the `L1 group type` column wording, mirroring
-  the variable `Type` slug (e.g. `grid-001,002,…`, `multi-punch-1,2`, `block-…`).
+- `src/type_string/group_type_string.py` — the group-type column wording (`L1 group type`,
+  `L2 group type`, …), mirroring the variable `Type` slug (e.g. `grid-001,002,…`,
+  `multi-punch-1,2`, `block-…`).
 
 ## Submodules (`.gitmodules`)
 

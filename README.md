@@ -15,10 +15,11 @@ Both programs read and write the **same** `.xlsx` file, called the *conversion m
 - `overview` — basic info: the source `.sav` file name, its fully resolved path, and
   the time the map was last updated.
 - `variables` — one row per variable, with identity columns (`Variable name`,
-  `Label`, `Type`, `Weight`), grouping columns (`L1 group`, `L1 group type`,
-  `L1 group score`, `L1 group name`, `L1 iter`, `L1 group label`,
-  `L1 iter label`), and tracking columns
-  (`Status`, `First discovered`, `First modified`, `Issues`).
+  `Label`, `Type`, `Weight`), grouping columns (`L1 group name`,
+  `L1 group label`, `L1 group type`, `L1 iter`, `L1 iter label`,
+  `L1 group score`), and tracking columns
+  (`Status`, `First discovered`, `First modified`, `Issues`). Each pass level
+  adds another such block prefixed with the next level (`L2 …`, `L3 …`, etc.).
 
 `Weight` defaults to `1` (a blank cell is treated as `1`). `L1 group name`
 records the group's name pattern (`Prefix[L1]Suffix`) and `L1 group label`
@@ -49,6 +50,16 @@ already partially grouped):
 python mdmautoconversion_bundle.py --program group --map map.xlsx
 # optional: relax the mixed-type penalty (default 0.0001 = 99.99% less likely)
 python mdmautoconversion_bundle.py --program group --map map.xlsx --tune-type-mismatch-factor 0.5
+```
+
+Grouping is hierarchical. The default pass (`L0`) groups variable names into the
+`L1` columns; a `L1` pass groups those `L1` groups (and any ungrouped rows) into
+`L2`; a `L2` pass groups `L2` (falling back to `L1`, then to the variable names)
+into `L3`; and so on. The level flag is case-insensitive (`l1` == `L1`):
+
+```console
+python mdmautoconversion_bundle.py --program group --map map.xlsx --level L1
+python mdmautoconversion_bundle.py --program group --map map.xlsx --level L2
 ```
 
 ## For developers

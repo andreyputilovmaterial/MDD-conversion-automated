@@ -120,3 +120,39 @@ def test_l1_group_label_omits_blank_suffix():
 def test_l1_group_label_omits_blank_prefix():
     assert map_core.l1_group_label('', ' - suffix') == '{L1} - suffix'
     assert map_core.l1_group_label('', '') == '{L1}'
+def test_level_columns_order():
+    assert map_core.level_columns(1) == [
+        'L1 group name', 'L1 group label', 'L1 group type',
+        'L1 iter', 'L1 iter label', 'L1 group score',
+    ]
+    assert map_core.level_columns(2) == [
+        'L2 group name', 'L2 group label', 'L2 group type',
+        'L2 iter', 'L2 iter label', 'L2 group score',
+    ]
+
+
+def test_variables_columns_grows_per_level():
+    assert map_core.variables_columns(1) == map_core.VARIABLES_COLS
+    assert map_core.variables_columns(1) == (
+        ['Variable name', 'Label', 'Type', 'Weight']
+        + map_core.level_columns(1)
+        + ['Status', 'First discovered', 'First modified', 'Issues']
+    )
+    cols = map_core.variables_columns(2)
+    assert cols.index('L1 group score') < cols.index('L2 group name')
+    assert cols.index('L2 group score') < cols.index('Status')
+    assert len(cols) == len(map_core.variables_columns(1)) + 6
+
+
+def test_group_name_and_split_generalise_per_level():
+    assert map_core.group_name(2, 'M5_[L1]_', '') == 'M5_[L1]_[L2]'
+    assert map_core.split_group_name(2, 'M5_[L1]_[L2]') == ('M5_[L1]_', '')
+    assert map_core.group_name(3, 'M5_', '_001') == 'M5_[L3]_001'
+    assert map_core.split_group_name(3, 'M5_[L3]_001') == ('M5_', '_001')
+
+
+def test_group_label_generalises_per_level():
+    assert map_core.group_label(2, 'M5 - {L1} - ', '') == 'M5 - {L1} - {L2}'
+    assert map_core.group_label(2, '', '') == '{L2}'
+    assert map_core.group_label(2, 'M5', 'agree') == 'M5 - {L2} - agree'
+

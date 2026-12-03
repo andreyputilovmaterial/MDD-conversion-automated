@@ -6,13 +6,27 @@ without it.
 """
 
 import os
+import re
 
 if __package__:
-    from .map_core import (MapData, VARIABLES_COLS, OVERVIEW_HEADER,
+    from .map_core import (MapData, variables_columns, OVERVIEW_HEADER,
                            normalise_weight)
 else:
-    from map.map_core import (MapData, VARIABLES_COLS, OVERVIEW_HEADER,
+    from map.map_core import (MapData, variables_columns, OVERVIEW_HEADER,
                               normalise_weight)
+
+_LEVEL_COL_RE = re.compile(r'^L(\d+) ')
+
+
+def _max_group_level(variables):
+    """Return the highest ``L{n}`` grouping level present in any row."""
+    max_level = 1
+    for row in variables:
+        for col in row.keys():
+            match = _LEVEL_COL_RE.match(col)
+            if match:
+                max_level = max(max_level, int(match.group(1)))
+    return max_level
 
 
 # --- Formatting (applied on every save) -------------------------------------
@@ -25,18 +39,18 @@ else:
 _OVERVIEW_COL_WIDTHS = [27.86, 102.86]  # 200 px, 725 px
 
 # Variables sheet: the first five columns ("Variable name", "Label", "Type",
-# "Weight", "L1 group").
+# "Weight", "L1 group name").
 _VARIABLES_COL_WIDTHS = [32.14, 40.00, 13.57, 8.71, 28.57]
 # 230 px, 285 px, 100 px, 66 px, 205 px
 
-# Every column after "L1 group" is a computed column: one fixed width, and grey text.
+# Every column after "L1 group name" is a computed column: one fixed width, and grey text.
 _COMPUTED_COL_WIDTH = 13.57   # 100 px
 
 # Excel's default row height is 15 points; the header row is 1.5x that.
 _HEADER_ROW_HEIGHT = 15.0 * 1.5
 
-# The columns after "L1 group" hold computed/derived values; their text is drawn in
-# a mid grey (#888888) on both the header cell and every data cell (no fill).
+# The columns after "L1 group name" hold computed/derived values; their text is drawn
+# in a mid grey (#888888) on both the header cell and every data cell (no fill).
 _COMPUTED_COL_FONT = 'FF888888'
 
 
@@ -93,7 +107,7 @@ def load_map(path):
             for row in raw_rows[1:]:
                 if all(c is None or _cell_to_str(c).strip() == '' for c in row):
                     continue
-                d = {c: '' for c in VARIABLES_COLS}
+                d = {c: '' for c in variables_columns(1)}
                 for i, col in enumerate(header):
                     if i < len(row):
                         d[col] = _cell_to_str(row[i])
@@ -116,19 +130,18 @@ def _apply_overview_formatting(ws, openpyxl):
         cell.font = bold
 
 
-def _apply_variables_formatting(ws, openpyxl):
+def _apply_variables_formatting(ws, openpyxl, ncols):
     """Apply column widths, header height, bold header and grey computed columns.
 
-    The columns after ``L1 group`` (from ``L1 group type`` on) hold computed
-    values, so their text is drawn in grey on both the header and every data
-    cell (no background fill).
+    The columns after ``L1 group name`` (from ``L1 group label`` on) hold
+    computed values, so their text is drawn in grey on both the header and
+    every data cell (no background fill).
     """
     get_column_letter = openpyxl.utils.get_column_letter
     for i, width in enumerate(_VARIABLES_COL_WIDTHS):
         ws.column_dimensions[get_column_letter(i + 1)].width = width
 
     first_computed_col = len(_VARIABLES_COL_WIDTHS) + 1  # column F
-    ncols = len(VARIABLES_COLS)
     for col in range(first_computed_col, ncols + 1):
         ws.column_dimensions[get_column_letter(col)].width = _COMPUTED_COL_WIDTH
 
@@ -163,11 +176,12 @@ def save_map(path, data):
         ws_overview.append([key, value])
     _apply_overview_formatting(ws_overview, openpyxl)
 
+    cols = variables_columns(_max_group_level(data.variables))
     ws_vars = wb.create_sheet('variables')
-    ws_vars.append(list(VARIABLES_COLS))
+    ws_vars.append(list(cols))
     for row in data.variables:
-        ws_vars.append([row.get(c, '') for c in VARIABLES_COLS])
-    _apply_variables_formatting(ws_vars, openpyxl)
+        ws_vars.append([row.get(c, '') for c in cols])
+    _apply_variables_formatting(ws_vars, openpyxl, ncols=len(cols))
 
     parent = os.path.dirname(os.path.abspath(path))
     if parent and not os.path.isdir(parent):

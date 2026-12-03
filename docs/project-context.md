@@ -25,8 +25,8 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
     wording is defined.
   - `src/type_string/group_type_string.py` — pure module:
     `group_type_string(member_types, member_iterative_parts)` +
-    `parse_group_type_string`, the single place where the `L1 group type` column
-    wording is defined.
+    `parse_group_type_string`, the single place where the group-type column
+    wording (`L1 group type`, `L2 group type`, …) is defined.
   - `src/program_spss_read_vars.py` — CLI entry point for the `spss_read_vars` program;
     reads `.sav` metadata with `pyreadstat` and merges it into the map.
   - `src/map/map_core.py` — pure conversion-map data model + `merge_orders` (position-
@@ -66,36 +66,39 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   or `0`+`1` = `1/0`) gets the fixed wording `numeric-code-catflag` instead of the
   generic `numeric-codes-...` slug. This deliberately collapses the various flag
   label texts into one string (an intentional exception to the uniqueness rule).
-- The `L1 group type` column is derived **after** group names are assigned (a post
+- The group-type column is derived **after** group names are assigned (a post
   step in `run_grouping`), and its wording lives in
   `src/type_string/group_type_string.py`. It mirrors the variable `Type` slug: a
   base wording (`multi-punch` when every member is `numeric-code-catflag`,
   `grid` when all members share one `Type`, `block` when they mix) followed by
-  `-` and a lossless, comma-separated slug of every `L1 iter` value
+  `-` and a lossless, comma-separated slug of every ``iter`` value
   in the group (e.g. `grid-001,002,003`, `multi-punch-1,2`). `block` is now
   reachable in principle (mixed-type grouping is scored, not hard-rejected) but
   practically never appears: a mixed-type candidate is multiplied by
   `TYPE_MISMATCH_FACTOR` (`0.0001`) and falls below the score threshold, so the
   code path is exercised only when that factor is relaxed (a future setting).
-- The grouping columns were rearranged to the L1 naming scheme (2026-12-03):
-  `L1 group`, `L1 group type`, `L1 group score`, `L1 group name`, `L1 iter`,
-  `L1 group label`, `L1 iter label`. `L1 group name` combines the raw name common
-  prefix/suffix as ``Prefix[L1]Suffix`` (reversible via
-  `map_core.l1_group_name`/`split_l1_group_name`), while `L1 group label` is a
-  display-only ``Prefix - {L1} - Suffix`` that strips the common ``:``/``-``
-  separators before joining and drops a blank prefix/suffix's adjacent `` - ``.
-  Because the label cell is not reversible, extending a group re-derives the label
-  common prefix/suffix from the members' ``Label`` values
-  (`grouping_core.common_prefix_chars`/`common_suffix_string`). `Group size`,
-  `Group members`, `Name iterative kind`, `Reconstructed name`,
+- The grouping columns were reorganised (2026-12-04): the separate `L1 group`
+  (base) column was dropped, so `L1 group name` is now the single group-name
+  column and doubles as the name input for the next pass. The per-level order is
+  `L{n} group name`, `L{n} group label`, `L{n} group type`, `L{n} iter`,
+  `L{n} iter label`, `L{n} group score`. `L{n} group name` combines the raw name
+  common prefix/suffix as ``Prefix[L{n}]Suffix`` (reversible via
+  `map_core.group_name`/`split_group_name`, with the `l1_*` wrappers kept), while
+  `L{n} group label` is a display-only ``Prefix - {L{n}} - Suffix`` that strips
+  the common ``:``/``-`` separators before joining and drops a blank
+  prefix/suffix's adjacent `` - ``. Because the label cell is not reversible,
+  extending a group re-derives the label common prefix/suffix from the members'
+  ``Label`` values (`grouping_core.common_prefix_chars`/`common_suffix_string`).
+  `Group size`, `Group members`, `Name iterative kind`, `Reconstructed name`,
   `Reconstructed label`, and `Pattern leakage` were dropped; the iterative kind is
   now re-derived from the members' `L1 iter` values via
   `grouping_core.iterative_kind_of` instead of being stored.
 - The conversion map is the single source of truth; it is updated **in place** and
   nothing is removed. `Status` is `new`/`current`/`historic`; "unfilled" means an empty
-  `L1 group` cell (the `group` program fills only those). Timestamps are TZ-aware ISO
-  strings. Order merge: current-SPSS rows keep SPSS order; historic rows are slotted
-  next to their old neighbours (anchor-based, no LCS needed because names are unique).
+  `L1 group name` cell (the `group` program fills only those at level `L0`). Timestamps
+  are TZ-aware ISO strings. Order merge: current-SPSS rows keep SPSS order; historic rows
+  are slotted next to their old neighbours (anchor-based, no LCS needed because names are
+  unique).
 - `grouping_core` scores a candidate with a single statistical signal (no hardcoded
   minimum lengths): `evidence = log1p(n) * similarity * uniqueness`, where `n` is the
   weighted member count, `similarity = (common prefix+suffix length) / avg name length`
@@ -128,26 +131,39 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   recovered suffix is not necessarily at the end of every label,
   ``describe_member`` locates it via ``_rfind_word_boundary`` instead of slicing
   the last ``lcs`` characters.
-- Group names (the ``L1 group`` column) are unique per (common prefix, common
-  suffix): ``base`` is ``strip_trailing_separators(prefix) + suffix``
-  (``group_base``), so two patterns that share a prefix but differ in suffix
-  (e.g. ``QA1_Nets_*_000`` vs ``QA1_Nets_*_001``) stay distinct groups instead
-  of collapsing into one name.
+- Group names (the ``L{n} group name`` column) are unique per (common prefix, common
+  suffix): the stored pattern is ``prefix + [L{n}] + suffix``, so two patterns that
+  share a prefix but differ in suffix (e.g. ``QA1_Nets_*_000`` vs ``QA1_Nets_*_001``)
+  stay distinct groups instead of collapsing into one name. `grouping_core` still
+  computes an internal ``base`` (``strip_trailing_separators(prefix) + suffix``) for
+  its own scoring/tests, but the map no longer stores it.
 - ``detect_groups`` raises a ``ValueError`` on duplicate variable names (an
   integrity error), because a group of identical names would have no unique
   iterative part.
 - `xlsx_io.save_map` applies a fixed visual layout on every save: overview columns
   `Key`/`Value` = 27.86/102.86 wide with a 1.5x bold header row; variables columns
-  name/label/type/weight/L1 group = 32.14/40.00/13.57/8.71/28.57 wide with a 1.5x
-  bold header; every computed column after `L1 group` is 13.57 wide with grey
-  (`#888888`) text (no background fill) on both header and data cells. The
-  `variables` header row is also frozen (`freeze_panes = 'A2'`) so it stays visible
-  when scrolling.
+  name/label/type/weight/L1 group name = 32.14/40.00/13.57/8.71/28.57 wide with a
+  1.5x bold header; every computed column after `L1 group name` (from `L1 group label`
+  on, including any `L2 …`/`L3 …` columns) is 13.57 wide with grey (`#888888`) text
+  (no background fill) on both header and data cells. The `variables` header row is
+  also frozen (`freeze_panes = 'A2'`) so it stays visible when scrolling. The number
+  of grouping levels written is derived from the columns actually present in the rows
+  (`xlsx_io._max_group_level`).
 - The `Weight` column defaults to `1`: blank weights are normalised to `'1'` when a
   row is created (`map_core.empty_variables_row`) and when a map is loaded
   (`xlsx_io.load_map`), so the saved map never leaves that column blank. The
   per-group `weighted_size`/`member_count` aggregates are still computed internally
   for scoring/sorting, but they are no longer stored as map columns.
+- The `group` program now accepts a `--level` flag (`L0` default; case-insensitive,
+  so `l1` == `L1`). Level `L0` groups variable names into the `L1` columns (the old
+  behaviour); level `L1` groups the `L1` groups into `L2`; level `L2` groups `L2`
+  (falling back to `L1`, then to the variable name/label/type) into `L3`, etc. A
+  higher-level pass builds one synthetic row per distinct group (or ungrouped
+  variable), runs `detect_groups` on those synthetic rows, and writes the result to
+  the next level's columns. A group's weight is `1 - (1-w1)(1-w2)…` over its member
+  rows (`_combined_weight`), so a group of weight-1 rows has weight 1. Ungrouped
+  singleton rows are left unfilled and are implied at runtime by falling back to the
+  previous level, not written as `[L{n}]`-only patterns.
 - CLI paths (`--map`, `--input`) are resolved to absolute paths with `os.path.abspath`
   immediately at argument-parse time, so every logged path and the stored source path
   is a full resolved path (never a bare `./xxx.xlsx`). Only the final success line is
@@ -162,7 +178,7 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   remains separate from the pinliner bundle; `spss_read_vars` covers the simpler
   read-variable-metadata case but not the full raw-conversion flow.
 - Extending an existing group to a new row copies the group's stored group-level
-  cells (`L1 group`, `L1 group score`, `L1 group name`, `L1 group label`) verbatim,
+  cells (`L1 group name`, `L1 group score`, `L1 group label`) verbatim,
   so the score/pattern are not recomputed for the added member. Revisit if per-group
   score accuracy is needed.
 

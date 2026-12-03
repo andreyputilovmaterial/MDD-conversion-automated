@@ -8,10 +8,13 @@ writes the grouping columns back.
 
 Behaviour:
 
-- fresh map (no ``L1 group`` values yet) -> group every row, exactly as before;
+- fresh map (no ``L1 group name`` values yet) -> group every row, exactly as before;
 - partially filled map -> leave already-filled rows untouched and only fill the
   unfilled rows (extending existing groups where a new row clearly fits, and
   detecting new groups among the remaining rows).
+- higher pass levels (``--level L1``, ``L2``, ...) -> group the previous level's
+  groups (or ungrouped rows, falling back to the previous level / variable names)
+  into the next level's columns.
 
 When an existing group has no detectable common prefix/suffix ("struggles"), the
 program prints a red warning and records it in the ``Issues`` column of the
@@ -68,8 +71,18 @@ def _probability_factor(value):
     return factor
 
 
+def _level_value(value):
+    """Parse a pass-level flag: ``L0``/``l1``/``1`` are all understood."""
+    s = str(value).strip()
+    digits = s[1:] if s[:1].lower() == 'l' else s
+    if not digits.isdigit():
+        raise argparse.ArgumentTypeError(
+            'expected a pass level like L0, L1, ...; got %r' % (value,))
+    return int(digits)
+
+
 def _is_filled(row):
-    return bool((row.get('L1 group') or '').strip())
+    return bool((row.get('L1 group name') or '').strip())
 
 
 def _row_tuple(row):
@@ -89,14 +102,13 @@ def _append_issue(existing, msg):
     return msg
 
 
-def _write_group(row, group, info):
-    row['L1 group'] = group.base
-    row['L1 group score'] = '%.2f' % group.score
-    row['L1 group name'] = map_core.l1_group_name(group.prefix, group.suffix)
-    row['L1 iter'] = info.name_iterative
-    row['L1 group label'] = map_core.l1_group_label(
-        group.label_common_prefix, group.label_common_suffix)
-    row['L1 iter label'] = info.label_iterative
+def _write_group(row, level, group, info):
+    row['L%d group name' % level] = map_core.group_name(level, group.prefix, group.suffix)
+    row['L%d group label' % level] = map_core.group_label(
+        level, group.label_common_prefix, group.label_common_suffix)
+    row['L%d iter' % level] = info.name_iterative
+    row['L%d iter label' % level] = info.label_iterative
+    row['L%d group score' % level] = '%.2f' % group.score
 
 
 def _mark_modified(row, now):
@@ -111,20 +123,18 @@ def _mark_modified(row, now):
 def _collect_existing_groups(rows):
     groups = {}
     for i, row in enumerate(rows):
-        name = (row.get('L1 group') or '').strip()
+        name = (row.get('L1 group name') or '').strip()
         if not name:
             continue
         g = groups.setdefault(name, {'indices': [], 'iters': []})
         g['indices'].append(i)
         g['iters'].append((row.get('L1 iter') or '').strip())
-        name_prefix, name_suffix = map_core.split_l1_group_name(
-            row.get('L1 group name'))
-        g.setdefault('prefix', name_prefix)
-        g.setdefault('suffix', name_suffix)
+        prefix, suffix = map_core.split_group_name(1, name)
+        g.setdefault('prefix', prefix)
+        g.setdefault('suffix', suffix)
         g.setdefault('copy', {
-            'L1 group': name,
+            'L1 group name': name,
             'L1 group score': row.get('L1 group score', ''),
-            'L1 group name': row.get('L1 group name', ''),
         })
     for gmeta in groups.values():
         labels = [rows[i].get('Label', '') for i in gmeta['indices']]
@@ -132,8 +142,8 @@ def _collect_existing_groups(rows):
         label_suffix = common_suffix_string(labels)
         gmeta['label_prefix'] = label_prefix
         gmeta['label_suffix'] = label_suffix
-        gmeta['copy']['L1 group label'] = map_core.l1_group_label(
-            label_prefix, label_suffix)
+        gmeta['copy']['L1 group label'] = map_core.group_label(
+            1, label_prefix, label_suffix)
         gmeta['iterative_kind'] = iterative_kind_of(gmeta['iters'])
     return groups
 
@@ -148,7 +158,7 @@ def _assign_group_types(rows):
     """
     groups = {}
     for row in rows:
-        name = (row.get('L1 group') or '').strip()
+        name = (row.get('L1 group name') or '').strip()
         if not name:
             continue
         g = groups.setdefault(name, {'types': [], 'parts': []})
@@ -156,7 +166,7 @@ def _assign_group_types(rows):
         g['parts'].append((row.get('L1 iter') or '').strip())
 
     for row in rows:
-        name = (row.get('L1 group') or '').strip()
+        name = (row.get('L1 group name') or '').strip()
         if not name:
             row['L1 group type'] = ''
             continue
@@ -164,8 +174,104 @@ def _assign_group_types(rows):
         row['L1 group type'] = group_type_string(g['types'], g['parts'])
 
 
-def run_grouping(data, now=None, type_mismatch_factor=None):
-    """Fill grouping columns for unfilled rows; return ``(data, warnings)``.
+def _combined_weight(weights):
+    """Combine member weights as ``1 - (1-w1)(1-w2)…`` (probabilistic OR)."""
+    residual = 1.0
+    for w in weights:
+        residual *= (1.0 - w)
+    return 1.0 - residual
+
+
+def _row_weight(row):
+    w = _to_float(row.get('Weight') or '')
+    return w if w is not None else 1.0
+
+
+def _source_level(row, level):
+    """Deepest level ``<= level`` with a non-empty group name, else 0."""
+    for lvl in range(level, 0, -1):
+        if (row.get('L%d group name' % lvl) or '').strip():
+            return lvl
+    return 0
+
+
+def _source_tuple(row, src_level):
+    """Return the effective ``(name, label, type)`` for a row at ``src_level``."""
+    if src_level == 0:
+        return (row.get('Variable name', ''), row.get('Label', ''),
+                row.get('Type', ''))
+    return (row.get('L%d group name' % src_level, ''),
+            row.get('L%d group label' % src_level, ''),
+            row.get('L%d group type' % src_level, ''))
+
+
+def _assign_level_group_types(rows, level, items, detection):
+    """Derive ``L{level} group type`` for every row of a higher-level pass."""
+    type_col = 'L%d group type' % level
+    by_group = {}
+    for k, item in enumerate(items):
+        gi = detection.assignment[k]
+        if gi is None:
+            continue
+        g = by_group.setdefault(gi, {'types': [], 'parts': []})
+        g['types'].append(item['type'])
+        g['parts'].append(item.get('iter', ''))
+
+    for k, item in enumerate(items):
+        gi = detection.assignment[k]
+        value = group_type_string(by_group[gi]['types'], by_group[gi]['parts']) \
+            if gi is not None else ''
+        for i in item['indices']:
+            rows[i][type_col] = value
+
+
+def _run_level_pass(rows, level, now, type_mismatch_factor):
+    """Produce the ``L{level+1}`` grouping columns from level ``level``."""
+    out_level = level + 1
+    for row in rows:
+        for col in map_core.level_columns(out_level):
+            row[col] = ''
+
+    items = {}
+    for i, row in enumerate(rows):
+        src = _source_level(row, level)
+        name, label, typ = _source_tuple(row, src)
+        name = name.strip()
+        item = items.setdefault(name, {
+            'name': name, 'label': label, 'type': typ,
+            'weights': [], 'indices': [],
+        })
+        item['weights'].append(_row_weight(row))
+        item['indices'].append(i)
+
+    ordered = list(items.values())
+    tuples = [
+        (item['name'], item['label'], item['type'],
+         _combined_weight(item['weights']))
+        for item in ordered
+    ]
+    detection = detect_groups(tuples, type_mismatch_factor=type_mismatch_factor)
+
+    for k, item in enumerate(ordered):
+        gi = detection.assignment[k]
+        if gi is None:
+            continue
+        group = detection.groups[gi]
+        info = describe_member(group, item['name'], item['label'])
+        item['iter'] = info.name_iterative
+        for i in item['indices']:
+            _write_group(rows[i], out_level, group, info)
+            _mark_modified(rows[i], now)
+
+    _assign_level_group_types(rows, out_level, ordered, detection)
+
+
+def run_grouping(data, now=None, type_mismatch_factor=None, level=0):
+    """Fill grouping columns; return ``(data, warnings)``.
+
+    ``level`` selects which pass to run: ``0`` (default) groups variable names
+    into the ``L1`` columns; ``1`` groups the ``L1`` groups into ``L2``; ``2``
+    groups ``L2`` (falling back to ``L1`` / variable names) into ``L3``, etc.
 
     ``warnings`` is a list of ``(message, [row_indices])``. Mutates ``data``.
     ``type_mismatch_factor`` is forwarded to :func:`detect_groups` (``None``
@@ -175,6 +281,13 @@ def run_grouping(data, now=None, type_mismatch_factor=None):
     rows = data.variables
     names = [row.get('Variable name', '') for row in rows]
     warnings = []
+    level = int(level)
+
+    if level >= 1:
+        _run_level_pass(rows, level, now, type_mismatch_factor)
+        data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED] = now
+        data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED_BY] = 'group'
+        return data, warnings
 
     if not any(_is_filled(row) for row in rows):
         # Fresh map: group everything, exactly like before.
@@ -185,7 +298,7 @@ def run_grouping(data, now=None, type_mismatch_factor=None):
             group = detection.groups[gi] if gi is not None else None
             if group is not None:
                 info = describe_member(group, names[i], row.get('Label', ''))
-                _write_group(row, group, info)
+                _write_group(row, 1, group, info)
                 _mark_modified(row, now)
         _assign_group_types(rows)
         data.overview[map_core.OVERVIEW_KEY_LAST_UPDATED] = now
@@ -237,7 +350,7 @@ def run_grouping(data, now=None, type_mismatch_factor=None):
             group = detection.groups[gi] if gi is not None else None
             if group is not None:
                 info = describe_member(group, names[i], rows[i].get('Label', ''))
-                _write_group(rows[i], group, info)
+                _write_group(rows[i], 1, group, info)
                 _mark_modified(rows[i], now)
 
     _assign_group_types(rows)
@@ -246,15 +359,16 @@ def run_grouping(data, now=None, type_mismatch_factor=None):
     return data, warnings
 
 
-def print_summary(data):
+def print_summary(data, level=0):
     rows = data.variables
-    grouped = [r for r in rows if _is_filled(r)]
-    singletons = [r for r in rows if not _is_filled(r)]
+    group_col = 'L%d group name' % (level + 1)
+    grouped = [r for r in rows if (r.get(group_col) or '').strip()]
+    singletons = [r for r in rows if not (r.get(group_col) or '').strip()]
     print('Variables: %d total, %d grouped, %d ungrouped'
           % (len(rows), len(grouped), len(singletons)))
     groups = {}
     for r in grouped:
-        groups.setdefault(r['L1 group'], []).append(r['Variable name'])
+        groups.setdefault(r[group_col], []).append(r['Variable name'])
     for gname, members in groups.items():
         print('  Group %-14s members=%d: %s'
               % (gname, len(members), ', '.join(members)))
@@ -275,6 +389,16 @@ def entry_point(*argcs, **kwargs):
         help='Conversion map .xlsx file (updated in place)',
     )
     parser.add_argument(
+        '--level',
+        type=_level_value,
+        default='L0',
+        help=(
+            'Pass level: L0 (default) groups variable names into the L1 '
+            'columns; L1 groups the L1 groups into L2; L2 groups L2 into L3, '
+            'and so on. The value is case-insensitive (l1 == L1).'
+        ),
+    )
+    parser.add_argument(
         '--tune-type-mismatch-factor',
         type=_probability_factor,
         default=TYPE_MISMATCH_FACTOR,
@@ -289,7 +413,10 @@ def entry_point(*argcs, **kwargs):
     map_path = os.path.abspath(args.map)
     data = xlsx_io.load_map(map_path) if os.path.exists(map_path) else map_core.new_map()
     data, warnings = run_grouping(
-        data, type_mismatch_factor=args.tune_type_mismatch_factor)
+        data,
+        type_mismatch_factor=args.tune_type_mismatch_factor,
+        level=args.level,
+    )
 
     for msg, indices in warnings:
         print(f'{STDOUT_COLOR_RED}Warning: {msg}{STDOUT_COLOR_RESET}', file=sys.stderr)
@@ -297,7 +424,7 @@ def entry_point(*argcs, **kwargs):
             data.variables[i]['Issues'] = _append_issue(data.variables[i]['Issues'], msg)
 
     xlsx_io.save_map(map_path, data)
-    print_summary(data)
+    print_summary(data, level=args.level)
     print(f'{STDOUT_COLOR_GREEN}saving as "{map_path}"{STDOUT_COLOR_RESET}')
     return 0
 

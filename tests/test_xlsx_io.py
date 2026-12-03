@@ -67,7 +67,7 @@ def test_save_map_applies_formatting(tmp_path):
         assert ws.column_dimensions[letter].width == width
 
     # Every computed column (F and on) shares one fixed width.
-    for letter in ('F', 'G', 'O'):
+    for letter in ('F', 'G', 'N'):
         assert ws.column_dimensions[letter].width == 13.57
 
     assert ws.row_dimensions[1].height == 22.5
@@ -77,7 +77,7 @@ def test_save_map_applies_formatting(tmp_path):
     # with grey text and no background fill.
     for letter in ('A', 'B', 'C', 'D', 'E'):
         assert ws[f'{letter}1'].font.bold is True
-    for letter in ('F', 'G', 'O'):
+    for letter in ('F', 'G', 'N'):
         cell = ws[f'{letter}1']
         assert cell.font.bold is True
         assert cell.font.color.rgb == 'FF888888'
@@ -88,8 +88,8 @@ def test_save_map_applies_formatting(tmp_path):
     assert ws['A2'].fill.patternType is None
     assert ws['F2'].font.color.rgb == 'FF888888'
     assert ws['F2'].fill.patternType is None
-    assert ws['O2'].font.color.rgb == 'FF888888'
-    assert ws['O2'].fill.patternType is None
+    assert ws['N2'].font.color.rgb == 'FF888888'
+    assert ws['N2'].fill.patternType is None
 
 
 def test_load_map_normalises_blank_weight(tmp_path):
