@@ -148,3 +148,61 @@ def test_iterative_kind_of_mixed():
 def test_iterative_kind_of_ignores_empty_and_blank():
     assert grouping_core.iterative_kind_of(['', '001', None]) == 'numeric-fixed'
     assert grouping_core.iterative_kind_of([]) == 'mixed'
+
+
+def test_common_suffix_ignores_mid_word_overlap():
+    # "le" is shared by Google/Apple/Nestle but is mid-word, so it must not be
+    # treated as a common suffix.
+    assert grouping_core.common_suffix_string(['Google', 'Apple', 'Nestle']) == ''
+
+
+def test_common_suffix_accepts_separate_word():
+    # A genuinely separate trailing word is a valid common suffix; the leading
+    # separating space is kept as part of the boundary.
+    assert grouping_core.common_suffix_string(
+        ['Google company', 'Apple company']) == ' company'
+
+
+def test_common_suffix_recovers_truncated_tail():
+    labels = [
+        'B6 - Nike - How likely are you to recomme',
+        'B6 - Coca Cola - How likely are you to re',
+        'B6 - Tesla - How likely are you to recomm',
+        'B6 - Disney - How likely are you to recom',
+        'B6 - Google - How likely are you to recom',
+        "B6 - Anthropic's Claude - How likely are ",
+    ]
+    assert grouping_core.common_suffix_string(labels) == ' - How likely are '
+
+
+def test_common_prefix_stops_at_word_boundary():
+    # The prefix must not cut a word in half (CocaCola vs CocaZero share "Coca"
+    # only mid-word), but a complete word stays (Yes A vs Yes-B share "Yes").
+    assert grouping_core.common_prefix_chars(['CocaCola', 'CocaZero']) == 0
+    assert grouping_core.common_prefix_chars(['Yes A', 'Yes-B']) == 3
+
+
+def test_label_iterative_excludes_truncated_suffix():
+    # End-to-end: a truncated constant tail must be recovered as the label
+    # suffix so the brand stays in the iterative part instead of leaking the
+    # question text into it.
+    names = ['Q6_%03d' % i for i in range(1, 7)]
+    labels = [
+        'B6 - Nike - How likely are you to recomme',
+        'B6 - Coca Cola - How likely are you to re',
+        'B6 - Tesla - How likely are you to recomm',
+        'B6 - Disney - How likely are you to recom',
+        'B6 - Google - How likely are you to recom',
+        "B6 - Anthropic's Claude - How likely are ",
+    ]
+    rows = [(n, l, 'text') for n, l in zip(names, labels)]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows)
+    q6 = [g for g in det.groups if g.prefix == 'Q6_']
+    assert len(q6) == 1
+    g = q6[0]
+    mids = sorted(
+        grouping_core.describe_member(g, rows[i][0], rows[i][1]).label_iterative
+        for i in g.member_indices)
+    assert mids == sorted(['Nike', 'Coca Cola', 'Tesla', 'Disney', 'Google',
+                           "Anthropic's Claude"])

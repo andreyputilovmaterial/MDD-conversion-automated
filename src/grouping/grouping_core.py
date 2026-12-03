@@ -123,22 +123,91 @@ def iterative_kind_of(parts):
     return 'mixed'
 
 
+def _is_word_char(c):
+    """Return True for a regex ``\\w`` character (letter, digit or underscore)."""
+    return c.isalnum() or c == '_'
+
+
+def _starts_at_word_boundary(s, p):
+    """Return True if position ``p`` is not between two word characters.
+
+    A shared prefix/suffix may start at a word boundary but not in the middle of
+    a word (i.e. not between two ``\\w`` characters). This rejects a coincidental
+    mid-word overlap such as the ``le`` shared by ``Google``/``Apple``/``Nestle``
+    while still accepting a genuinely separate trailing word (``company``).
+    """
+    return p == 0 or not (_is_word_char(s[p - 1]) and _is_word_char(s[p]))
+
+
 def common_prefix_chars(strings):
+    """Length of the common label prefix, stopping at a word boundary.
+
+    The exact common prefix is computed character by character, then trimmed
+    back while it ends in the middle of a word (its last character is a word
+    character that some string continues with another word character), so the
+    prefix never cuts a word in half.
+    """
     m = min((len(s) for s in strings), default=0)
+    lcp = 0
     for i in range(m):
         c = strings[0][i]
         if any(s[i] != c for s in strings[1:]):
-            return i
-    return m
+            break
+        lcp = i + 1
+    while (lcp > 0 and _is_word_char(strings[0][lcp - 1])
+           and any(len(s) > lcp and _is_word_char(s[lcp]) for s in strings)):
+        lcp -= 1
+    return lcp
 
 
-def common_suffix_chars(strings):
-    m = min((len(s) for s in strings), default=0)
-    for i in range(1, m + 1):
-        c = strings[0][-i]
-        if any(s[-i] != c for s in strings[1:]):
-            return i - 1
-    return m
+def _contains_at_word_boundary(s, needle):
+    start = s.find(needle)
+    while start != -1:
+        if _starts_at_word_boundary(s, start):
+            return True
+        start = s.find(needle, start + 1)
+    return False
+
+
+def common_suffix_string(strings):
+    """Return the longest common label suffix that tolerates truncation.
+
+    Each row's label may have been truncated at a different point, so the shared
+    constant tail is recovered as the longest string that (a) is a suffix of at
+    least one string (the most-truncated one ends with it) and (b) appears, at a
+    word boundary, in every string. Requiring a word boundary prevents a mid-word
+    overlap (``Google``/``Apple``/``Nestle`` all end in ``le``) from being
+    mistaken for a common suffix, while still accepting a separate trailing word
+    (``company``).
+    """
+    strings = [s for s in strings if s]
+    if not strings:
+        return ''
+    min_len = min(len(s) for s in strings)
+    candidates = set()
+    for s in strings:
+        for p in range(max(0, len(s) - min_len), len(s)):
+            if _starts_at_word_boundary(s, p):
+                candidates.add(s[p:])
+    for cand in sorted(candidates, key=len, reverse=True):
+        if all(_contains_at_word_boundary(s, cand) for s in strings):
+            return cand
+    return ''
+
+
+def _rfind_word_boundary(s, needle, lo=0):
+    """Return the last word-boundary start of ``needle`` in ``s`` at/after ``lo``.
+
+    Returns ``len(s)`` when there is no such occurrence.
+    """
+    if not needle:
+        return len(s)
+    p = s.rfind(needle)
+    while p >= lo:
+        if _starts_at_word_boundary(s, p):
+            return p
+        p = s.rfind(needle, lo, p)
+    return len(s)
 
 
 def strip_trailing_separators(s):
@@ -204,7 +273,8 @@ def _score_candidate(pkey, skey, rows, support, prefix_support, total):
 
     labels = [r['label'] for r in rows]
     lcp = common_prefix_chars(labels)
-    lcs = common_suffix_chars(labels)
+    label_suffix = common_suffix_string(labels)
+    lcs = len(label_suffix)
     label_score = min(LABEL_CAP, W_LABEL * (lcp + lcs))
 
     # Cohesion x distinctiveness x support. The support term is sub-linear
@@ -234,6 +304,7 @@ def _score_candidate(pkey, skey, rows, support, prefix_support, total):
         score=score, cp=cp, cs=cs, lcp=lcp, lcs=lcs, n=n, k=k,
         similarity=similarity, uniqueness=uniqueness,
         kind=kind, prefix=atoms_to_str(pkey), suffix=atoms_to_str(skey),
+        label_suffix=label_suffix,
     )
     return score, details
 
@@ -319,8 +390,7 @@ def detect_groups(rows):
     for c in selected:
         first = rows_by_id[c['ids'][0]]
         label_common_prefix = first['label'][:c['lcp']]
-        label_common_suffix = (first['label'][len(first['label']) - c['lcs']:]
-                               if c['lcs'] else '')
+        label_common_suffix = c['label_suffix']
         groups.append(Group(
             base=group_base(c['prefix'], c['suffix']),
             type=c['type'],
@@ -356,7 +426,10 @@ def describe_member(group, name, label):
     middle = atoms_to_str(atoms[group.prefix_atoms:len(atoms) - group.suffix_atoms])
 
     start = len(group.label_common_prefix)
-    end = len(label) - len(group.label_common_suffix) if group.label_common_suffix else len(label)
+    if group.label_common_suffix:
+        end = _rfind_word_boundary(label, group.label_common_suffix, start)
+    else:
+        end = len(label)
     if end < start:
         end = start
     label_middle = label[start:end]

@@ -84,7 +84,7 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   separators before joining and drops a blank prefix/suffix's adjacent `` - ``.
   Because the label cell is not reversible, extending a group re-derives the label
   common prefix/suffix from the members' ``Label`` values
-  (`grouping_core.common_prefix_chars`/`common_suffix_chars`). `Group size`,
+  (`grouping_core.common_prefix_chars`/`common_suffix_string`). `Group size`,
   `Group members`, `Name iterative kind`, `Reconstructed name`,
   `Reconstructed label`, and `Pattern leakage` were dropped; the iterative kind is
   now re-derived from the members' `L1 iter` values via
@@ -108,6 +108,16 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   `W_REACH * evidence * (leakage / support)` -- scaled to the evidence and to the
   leakage fraction (not a fixed per-row charge) -- so a large but type-mixed family
   (e.g. QA1 raw items vs. derived nets) is only mildly discounted.
+- Label common prefix/suffix are word-boundary aware and truncation-tolerant.
+  ``common_prefix_chars`` stops at a word boundary (never cuts a word in half),
+  and ``common_suffix_string`` recovers a constant label tail that was truncated
+  at different points per row: it returns the longest string that is a
+  word-boundary suffix of at least one label and a word-boundary substring of all
+  of them. This rejects a mid-word overlap (``Google``/``Apple``/``Nestle`` share
+  ``le``) while keeping a separate trailing word (``company``). Because the
+  recovered suffix is not necessarily at the end of every label,
+  ``describe_member`` locates it via ``_rfind_word_boundary`` instead of slicing
+  the last ``lcs`` characters.
 - Group names (the ``L1 group`` column) are unique per (common prefix, common
   suffix): ``base`` is ``strip_trailing_separators(prefix) + suffix``
   (``group_base``), so two patterns that share a prefix but differ in suffix
