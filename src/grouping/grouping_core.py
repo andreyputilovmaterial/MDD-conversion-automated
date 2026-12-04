@@ -39,6 +39,13 @@ rows as their own grid: because digit runs are single atoms, the numeric grid
 has no longer prefix of its own and would otherwise be swallowed by the mixed
 bucket.
 
+A generic single-letter iteration marker (``r`` = row, ``c`` = column) that
+sits directly before a digit run and recurs across many distinct stems is
+folded into the iterative part instead of being kept in the common prefix:
+``C4r1..C4r99`` groups as ``C4`` + ``r1..r99``, not ``C4r`` + ``1..99``. The
+marker is recognised statistically by its cross-stem recurrence
+(:func:`collect_markers`), not by a hardcoded dictionary.
+
 describe_member(group, name, label) returns a MemberInfo for one member.
 """
 
@@ -55,6 +62,8 @@ from dataclasses import dataclass
 W_NUMERIC = 3.0   # iterative part is purely numeric
 W_FIXED = 2.0     # numeric and zero-padded (fixed width)
 W_MIXED = 2.0     # penalty when iterative part mixes char classes
+W_MARKER = 1.5          # bonus for a generic iteration marker in the middle
+W_MARKER_PENALTY = 1.5  # penalty for a generic marker left dangling in the prefix
 W_LABEL = 0.05    # per char of common label part (weak)
 LABEL_CAP = 3.0   # cap on the label contribution
 
@@ -155,6 +164,71 @@ def iterative_kind_of(parts):
     if all_letter:
         return 'alphabetic'
     return 'mixed'
+
+
+def collect_markers(names):
+    """Count distinct stems that place each letter directly before a digit run.
+
+    A "marker" is a single letter atom that is immediately followed by a digit
+    run and is not the first atom of the name (so a leading question letter
+    ``Q``/``S``/``C`` is excluded). The same letter appearing before a number
+    in many unrelated stems (``r`` in ``C4r1``, ``S8r1``, ``C14Ar10c1``) is a
+    generic row/column iteration marker, while a letter seen in only one stem
+    is a distinctive part of that stem's name.
+
+    Returns ``{marker: set_of_stems}``; the stem is the name text up to (not
+    including) the marker.
+    """
+    stems = defaultdict(set)
+    for name in names:
+        atoms = tokenize(name)
+        for i, (kind, val) in enumerate(atoms):
+            if kind != 'letter' or i == 0:
+                continue
+            if i + 1 < len(atoms) and atoms[i + 1][0] == 'digit':
+                stems[val].add(atoms_to_str(atoms[:i]))
+    return stems
+
+
+def _marker_genericity(marker, marker_stems):
+    """Return a [0, 1] weight for how generic ``marker`` is.
+
+    0 when the marker is unknown or used by fewer than three stems (a
+    distinctive part of a stem's name, or just noise); approaches 1 as it is
+    shared by many unrelated stems (a generic row/column marker such as
+    ``r``/``c``).
+    """
+    count = len(marker_stems.get(marker, ()))
+    if count < 3:
+        return 0.0
+    return 1.0 - 1.0 / count
+
+
+def _leading_marker_and_numeric_rest(middles):
+    """Return (marker, rests) when every middle is a single letter + digit tail.
+
+    ``middles`` is a list of atom lists. When every middle begins with the same
+    single letter atom and its remaining atoms are all digit runs, returns
+    ``(letter, [tail strings])``; otherwise ``(None, None)``.
+    """
+    first = middles[0]
+    if not first or first[0][0] != 'letter':
+        return None, None
+    marker = first[0][1]
+    rests = []
+    for mid in middles:
+        if (not mid or mid[0][0] != 'letter' or mid[0][1] != marker
+                or len(mid) < 2 or not all(a[0] == 'digit' for a in mid[1:])):
+            return None, None
+        rests.append(atoms_to_str(mid[1:]))
+    return marker, rests
+
+
+def _trailing_letter(atoms):
+    """Return the trailing single letter atom's value, else ``None``."""
+    if atoms and atoms[-1][0] == 'letter':
+        return atoms[-1][1]
+    return None
 
 
 def _is_word_char(c):
@@ -270,23 +344,10 @@ def _normalize(row):
 
 
 def _score_candidate(pkey, skey, rows, prefix_support, total,
-                     type_mismatch_factor):
+                     type_mismatch_factor, marker_stems):
     weights = [r['weight'] for r in rows]
     n = sum(weights)
     k = len(rows)
-
-    cp = sum(len(v) for _k, v in pkey)
-    cs = sum(len(v) for _k, v in skey)
-    name_len = sum(sum(len(v) for _k, v in r['name_atoms']) for r in rows) / k
-    common = cp + cs
-    similarity = common / name_len if name_len else 0.0
-    # Distinctiveness of the *anchor* (the common prefix). It is the inverse-
-    # document-frequency of the prefix: 0 when every name shares it and growing
-    # as it becomes rarer, so a generic one-letter prefix ("D", "Q", "S") is
-    # weak while a specific stem ("S7_Ethnicity_") is strong. The suffix still
-    # contributes through `similarity` (it is part of the shared name), but a
-    # weak prefix cannot be rescued by a long suffix.
-    uniqueness = math.log(total / prefix_support) if prefix_support > 0 else 0.0
 
     middles = []
     for r in rows:
@@ -300,10 +361,56 @@ def _score_candidate(pkey, skey, rows, prefix_support, total,
     mid_lens = [len(atoms_to_str(mid)) for mid in middles]
     fixed = all_digit and len(set(mid_lens)) == 1
 
-    is_clean = all_digit or all_letter
-    numeric_bonus = W_NUMERIC * similarity if all_digit else 0.0
-    fixed_bonus = W_FIXED * similarity if fixed else 0.0
-    mixed_penalty = 0.0 if is_clean else W_MIXED
+    # A "marked numeric" middle is a single leading letter shared by every
+    # member followed by a pure digit tail (``r1``..``r99`` under the ``C4``
+    # prefix). When that leading letter is a generic iteration marker
+    # (``r``/``c``), the group really iterates over the digit tail and the
+    # marker belongs to the iterative part, not the stem.
+    marker, rests = _leading_marker_and_numeric_rest(middles)
+    marker_genericity = (_marker_genericity(marker, marker_stems)
+                         if marker is not None else 0.0)
+    marked_numeric = marker is not None and marker_genericity > 0.0
+
+    # A generic marker left dangling at the end of the prefix with a purely
+    # numeric middle (``C4r`` + ``1..99``) is a sign the boundary is wrong: the
+    # marker almost certainly belongs to the iterative part, so it should not
+    # count toward the stem's cohesion.
+    trailing = _trailing_letter(pkey)
+    trailing_generic = (_marker_genericity(trailing, marker_stems)
+                        if trailing is not None else 0.0)
+    dangling_marker = trailing_generic if all_digit else 0.0
+
+    cp = sum(len(v) for _k, v in pkey)
+    if dangling_marker > 0.0:
+        cp -= len(trailing)
+    cs = sum(len(v) for _k, v in skey)
+    name_len = sum(sum(len(v) for _k, v in r['name_atoms']) for r in rows) / k
+    common = cp + cs
+    similarity = common / name_len if name_len else 0.0
+    # Distinctiveness of the *anchor* (the common prefix). It is the inverse-
+    # document-frequency of the prefix: 0 when every name shares it and growing
+    # as it becomes rarer, so a generic one-letter prefix ("D", "Q", "S") is
+    # weak while a specific stem ("S7_Ethnicity_") is strong. The suffix still
+    # contributes through `similarity` (it is part of the shared name), but a
+    # weak prefix cannot be rescued by a long suffix.
+    uniqueness = math.log(total / prefix_support) if prefix_support > 0 else 0.0
+
+    if marked_numeric:
+        # Treat the marked-numeric middle as a clean numeric grid over its digit
+        # tail: no mixed penalty, numeric/fixed bonuses on the tail, plus a bonus
+        # proportional to how generic the marker is.
+        rest_lens = [len(r) for r in rests]
+        numeric_bonus = W_NUMERIC * similarity
+        fixed_bonus = W_FIXED * similarity if len(set(rest_lens)) == 1 else 0.0
+        mixed_penalty = 0.0
+        marker_bonus = W_MARKER * similarity * marker_genericity
+    else:
+        numeric_bonus = W_NUMERIC * similarity if all_digit else 0.0
+        fixed_bonus = W_FIXED * similarity if fixed else 0.0
+        mixed_penalty = 0.0 if (all_digit or all_letter) else W_MIXED
+        marker_bonus = 0.0
+
+    marker_penalty = W_MARKER_PENALTY * similarity * dangling_marker
 
     labels = [r['label'] for r in rows]
     lcp = common_prefix_chars(labels)
@@ -315,7 +422,7 @@ def _score_candidate(pkey, skey, rows, prefix_support, total,
     # (log-count) so a huge but incohesive set cannot swamp a small, tight one.
     evidence = math.log1p(n) * similarity * uniqueness
     score = (evidence + numeric_bonus + fixed_bonus + label_score
-             - mixed_penalty)
+             - mixed_penalty + marker_bonus - marker_penalty)
 
     # Type is a graded discriminator, not a hard rejection: a homogeneous
     # candidate is unpenalised, while a mixed candidate is penalised and scaled
@@ -359,6 +466,9 @@ def _score_candidate(pkey, skey, rows, prefix_support, total,
     details = dict(
         evidence=evidence, numeric_bonus=numeric_bonus, fixed_bonus=fixed_bonus,
         mixed_penalty=mixed_penalty,
+        marker=marker, marker_genericity=marker_genericity,
+        marker_bonus=marker_bonus, marker_penalty=marker_penalty,
+        dangling_marker=dangling_marker,
         label_score=label_score,
         score=score, cp=cp, cs=cs, lcp=lcp, lcs=lcs, n=n, k=k,
         similarity=similarity, uniqueness=uniqueness,
@@ -372,7 +482,7 @@ def _score_candidate(pkey, skey, rows, prefix_support, total,
     return score, details
 
 
-def _build_candidates(internal, rows_by_id, type_mismatch_factor):
+def _build_candidates(internal, rows_by_id, type_mismatch_factor, marker_stems):
     total = len(internal)
     by_pattern = defaultdict(list)
     for r in internal:
@@ -420,8 +530,30 @@ def _build_candidates(internal, rows_by_id, type_mismatch_factor):
             group_rows = [rows_by_id[i] for i in numeric_ids]
             score, details = _score_candidate(pkey, skey, group_rows,
                                               prefix_support, total,
-                                              type_mismatch_factor)
+                                              type_mismatch_factor, marker_stems)
             details.update(pkey=pkey, skey=skey, ids=numeric_ids)
+            candidates.append(details)
+
+        # Recover a "marked numeric" subset (a generic marker letter followed by
+        # digits, e.g. C4r1..r99) from a bucket whose other rows have a
+        # different middle structure (e.g. C4ar1..r99 also shares the "C4"
+        # prefix). Without this, the marked rows stay in the broad mixed bucket
+        # and the marker is wrongly kept in the prefix.
+        by_marker = defaultdict(list)
+        for i in ids:
+            atoms = rows_by_id[i]['name_atoms']
+            mid = atoms[len(pkey):len(atoms) - len(skey)]
+            marker, _rests = _leading_marker_and_numeric_rest([mid])
+            if marker is not None and _marker_genericity(marker, marker_stems) > 0.0:
+                by_marker[marker].append(i)
+        for marker_ids in by_marker.values():
+            if len(marker_ids) < MIN_MEMBERS or len(marker_ids) == len(ids):
+                continue
+            group_rows = [rows_by_id[i] for i in marker_ids]
+            score, details = _score_candidate(pkey, skey, group_rows,
+                                              prefix_support, total,
+                                              type_mismatch_factor, marker_stems)
+            details.update(pkey=pkey, skey=skey, ids=marker_ids)
             candidates.append(details)
 
         # Split the name pattern by ``Type`` so a clear type majority can still
@@ -442,7 +574,7 @@ def _build_candidates(internal, rows_by_id, type_mismatch_factor):
             group_rows = [rows_by_id[i] for i in tids]
             score, details = _score_candidate(pkey, skey, group_rows,
                                               prefix_support, total,
-                                              type_mismatch_factor)
+                                              type_mismatch_factor, marker_stems)
             details.update(pkey=pkey, skey=skey, ids=tids)
             candidates.append(details)
 
@@ -450,7 +582,7 @@ def _build_candidates(internal, rows_by_id, type_mismatch_factor):
             group_rows = [rows_by_id[i] for i in ids]
             score, details = _score_candidate(pkey, skey, group_rows,
                                               prefix_support, total,
-                                              type_mismatch_factor)
+                                              type_mismatch_factor, marker_stems)
             details.update(pkey=pkey, skey=skey, ids=ids)
             candidates.append(details)
     return candidates
@@ -498,8 +630,11 @@ def detect_groups(rows, type_mismatch_factor=None):
                              weight=weight, name_atoms=tokenize(name)))
     rows_by_id = {r['id']: r for r in internal}
 
+    marker_stems = collect_markers([r['name'] for r in internal])
+
     selected, assigned = _select_groups(
-        _build_candidates(internal, rows_by_id, type_mismatch_factor))
+        _build_candidates(internal, rows_by_id, type_mismatch_factor,
+                           marker_stems))
 
     groups = []
     for c in selected:
@@ -523,6 +658,8 @@ def detect_groups(rows, type_mismatch_factor=None):
             breakdown=dict(
                 evidence=c['evidence'], numeric=c['numeric_bonus'],
                 fixed=c['fixed_bonus'], mixed=c['mixed_penalty'],
+                marker=c['marker'], marker_bonus=c['marker_bonus'],
+                marker_penalty=c['marker_penalty'],
                 label=c['label_score'],
                 type_mixed=c['type_mixed'], types=c['types'],
                 type_factor=c['type_factor'], type_penalty=c['type_penalty'],

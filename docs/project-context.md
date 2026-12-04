@@ -133,6 +133,24 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   (numeric-only, not a general alphabetic/mixed split, to avoid two same-named
   groups). On the real survey maps this recovered 22 grids (QA1, QA2, QN1, QN2,
   QN3, …) with zero changes to existing groups.
+- Generic single-letter iteration markers (`r` = row, `c` = column) are folded
+  into the iterative part by a statistical pre-pass, not a hardcoded
+  dictionary. `collect_markers` scans every name and counts, per letter that
+  sits directly before a digit run and is not the first atom, how many distinct
+  stems use it (`r` before a number in `C4r1`, `S8r1`, `C14Ar10c1`, …). A letter
+  used by many stems is a generic marker: `_marker_genericity(m) = 1 - 1/count`
+  (0 below 3 stems). `_score_candidate` then (a) treats a middle of the form
+  `[marker][digits]` as a clean numeric grid over the digit tail, adding a
+  `marker_bonus` (`W_MARKER`) scaled by similarity and genericity instead of the
+  `W_MIXED` penalty; and (b) treats a generic marker left dangling at the end of
+  the prefix over a numeric middle (`C4r` + `1..99`) as a wrong boundary, adding
+  a `marker_penalty` (`W_MARKER_PENALTY`) and excluding the marker from the
+  prefix's cohesion (`cp`), so `C4 | r1..r99` beats `C4r | 1..99`. Because a
+  sub-question row (`C4ar1`) shares the `C4` prefix with `C4r1`,
+  `_build_candidates` also recovers the marked-numeric subset from a mixed
+  bucket (parallel to the numeric-grid recovery). Result on the real map:
+  `C4r12` → `C4` + `r12`, `C4ar1` → `C4a` + `r1`, `C14Ar10c1` → `C14Ar10` +
+  `c1`, `CTPr1` → `CTP` + `r1`.
 - Scoring tuning knobs are exposed on the `group` program under a uniform `--tune-*`
   prefix (planned for a larger set of tuning overrides). The first is
   `--tune-type-mismatch-factor`, which accepts a value in `[0, 1]` (`0` = maximum
@@ -214,5 +232,12 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   cells (`L1 group name`, `L1 group score`, `L1 group label`) verbatim,
   so the score/pattern are not recomputed for the added member. Revisit if per-group
   score accuracy is needed.
+- Trailing post-numeric markers are not yet folded: `oe` (open-ended text, as
+  in `C4r98oe`) sits *after* the digit run, so it is outside the current
+  pre-numeric marker pass. `C4r98oe` still groups as `C[L1]r98oe` + iter `4`
+  (pre-existing behaviour, not a regression). Handling it needs a symmetric
+  post-numeric marker table in `collect_markers`, recognition of a
+  `[marker][digits][trailing-marker]` middle, and a decision on whether `r98oe`
+  joins the `r98` row's group.
 
 

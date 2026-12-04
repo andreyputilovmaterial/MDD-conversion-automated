@@ -255,6 +255,60 @@ def test_numeric_grid_recovered_from_nested_prefix():
         assert result[n] is not None
 
 
+def test_generic_row_marker_folds_into_iterative_part():
+    # "r" before a number in many distinct stems is a generic row marker, so it
+    # belongs to the iterative part: C4r1 -> C4 + r1, not C4r + 1. The "C4a"
+    # stem also exercises the marked-numeric recovery, because C4ar1 shares the
+    # "C4" prefix with C4r1.
+    names = []
+    for stem in ['C4', 'C7', 'S8', 'C4a']:
+        names += ['%sr%d' % (stem, i) for i in range(1, 9)]
+    rows = [(n, '', 'text') for n in names]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows)
+    by_prefix = {g.prefix: g for g in det.groups}
+    for stem in ['C4', 'C7', 'S8', 'C4a']:
+        g = by_prefix[stem]
+        members = {names[i] for i in g.member_indices}
+        iters = {grouping_core.describe_member(g, n, '').name_iterative
+                 for n in members}
+        assert members == {'%sr%d' % (stem, i) for i in range(1, 9)}
+        assert iters == {'r%d' % i for i in range(1, 9)}
+
+
+def test_generic_column_marker_folds_into_iterative_part():
+    # "c" before a number in many distinct stems is a generic column marker, so
+    # it belongs to the iterative part: C14Ar10c1 -> C14Ar10 + c1.
+    names = []
+    for stem in ['C14Ar10', 'C14Ar11', 'Q3r5', 'Q3r6']:
+        names += ['%sc%d' % (stem, i) for i in range(1, 6)]
+    rows = [(n, '', 'text') for n in names]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows)
+    by_prefix = {g.prefix: g for g in det.groups}
+    for stem in ['C14Ar10', 'C14Ar11', 'Q3r5', 'Q3r6']:
+        g = by_prefix[stem]
+        members = {names[i] for i in g.member_indices}
+        iters = {grouping_core.describe_member(g, n, '').name_iterative
+                 for n in members}
+        assert members == {'%sc%d' % (stem, i) for i in range(1, 6)}
+        assert iters == {'c%d' % i for i in range(1, 6)}
+
+
+def test_single_stem_letter_not_treated_as_marker():
+    # A letter before a number in only one stem is not a generic marker, so it
+    # stays in the prefix: FooX1 -> FooX + 1, not Foo + X1.
+    names = ['FooX1', 'FooX2', 'FooX3', 'FooX4', 'FooX5']
+    rows = [(n, '', 'text') for n in names]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows)
+    g = [g for g in det.groups if g.prefix == 'FooX']
+    assert len(g) == 1
+    iters = {grouping_core.describe_member(g[0], n, '').name_iterative
+             for n in names}
+    assert iters == {'1', '2', '3', '4', '5'}
+
+
 def test_group_name_includes_suffix():
     # A constant trailing part stays in the group name, so the group keeps the
     # suffix (not just the stripped prefix).
