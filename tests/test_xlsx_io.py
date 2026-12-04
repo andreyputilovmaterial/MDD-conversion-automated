@@ -60,14 +60,24 @@ def test_save_map_applies_formatting(tmp_path):
     assert ws['A1'].font.bold is True
     assert ws['B1'].font.bold is True
 
-    # Variables: first five column widths, 1.5x header height, bold header.
+    # Variables: identity columns and their group-level counterparts share
+    # widths; the type width is 10% wider than before.
     ws = wb['variables']
-    expected_widths = {'A': 32.14, 'B': 40.00, 'C': 13.57, 'D': 8.71, 'E': 28.57}
+    expected_widths = {
+        'A': 32.14,   # Variable name
+        'B': 40.00,   # Label
+        'C': 14.93,   # Type (was 13.57, +10%)
+        'D': 8.71,    # Weight
+        'E': 32.14,   # L1 group name
+        'F': 40.00,   # L1 group label
+        'G': 14.93,   # L1 group type
+    }
     for letter, width in expected_widths.items():
         assert ws.column_dimensions[letter].width == width
 
-    # Every computed column (F and on) shares one fixed width.
-    for letter in ('F', 'G', 'N'):
+    # The remaining computed columns (iter, iter label, group score, tracking)
+    # share one fixed width.
+    for letter in ('H', 'I', 'J', 'N'):
         assert ws.column_dimensions[letter].width == 13.57
 
     assert ws.row_dimensions[1].height == 22.5
@@ -90,6 +100,31 @@ def test_save_map_applies_formatting(tmp_path):
     assert ws['F2'].fill.patternType is None
     assert ws['N2'].font.color.rgb == 'FF888888'
     assert ws['N2'].fill.patternType is None
+
+
+def test_save_map_applies_group_level_widths(tmp_path):
+    import openpyxl
+
+    data = map_core.new_map()
+    row = map_core.empty_variables_row('A', 'label A', 'text', '1')
+    # A second-level grouping column makes save_map write the L2 block too.
+    row['L2 group name'] = 'A[L2]'
+    row['L2 group label'] = 'A - {L2}'
+    row['L2 group type'] = 'grid-1'
+    data.variables.append(row)
+
+    path = tmp_path / 'map.xlsx'
+    xlsx_io.save_map(str(path), data)
+
+    wb = openpyxl.load_workbook(str(path))
+    ws = wb['variables']
+
+    # L2 group name/label/type share the variable name/label/type widths.
+    assert ws.column_dimensions['K'].width == 32.14   # L2 group name
+    assert ws.column_dimensions['L'].width == 40.00   # L2 group label
+    assert ws.column_dimensions['M'].width == 14.93   # L2 group type
+    # The other L2 computed columns keep the fixed computed width.
+    assert ws.column_dimensions['N'].width == 13.57   # L2 iter
 
 
 def test_load_map_normalises_blank_weight(tmp_path):

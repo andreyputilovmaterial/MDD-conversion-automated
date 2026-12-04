@@ -155,12 +155,15 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   iterative part.
 - `xlsx_io.save_map` applies a fixed visual layout on every save: overview columns
   `Key`/`Value` = 27.86/102.86 wide with a 1.5x bold header row; variables columns
-  name/label/type/weight/L1 group name = 32.14/40.00/13.57/8.71/28.57 wide with a
-  1.5x bold header; every computed column after `L1 group name` (from `L1 group label`
-  on, including any `L2 …`/`L3 …` columns) is 13.57 wide with grey (`#888888`) text
-  (no background fill) on both header and data cells. The `variables` header row is
-  also frozen (`freeze_panes = 'A2'`) so it stays visible when scrolling. The number
-  of grouping levels written is derived from the columns actually present in the rows
+  are sized by role — name columns (`Variable name` and every `L{n} group name`) =
+  32.14, label columns (`Label` and every `L{n} group label`) = 40.00, type columns
+  (`Type` and every `L{n} group type`) = 14.93 (+10% over the old 13.57), `Weight`
+  = 8.71 — with a 1.5x bold header; every other column after `L1 group name`
+  (`L{n} iter`, `L{n} iter label`, `L{n} group score`, and the tracking columns,
+  including any `L2 …`/`L3 …` blocks) is 13.57 wide with grey (`#888888`) text (no
+  background fill) on both header and data cells. The `variables` header row is also
+  frozen (`freeze_panes = 'A2'`) so it stays visible when scrolling. The number of
+  grouping levels written is derived from the columns actually present in the rows
   (`xlsx_io._max_group_level`).
 - The `Weight` column defaults to `1`: blank weights are normalised to `'1'` when a
   row is created (`map_core.empty_variables_row`) and when a map is loaded
