@@ -28,6 +28,12 @@ practically never selected, while a clear type majority within the same name
 pattern is recovered as its own homogeneous group. Callers can override the
 factor per detection via ``detect_groups(rows, type_mismatch_factor=...)``.
 
+A name pattern that mixes a purely-numeric iterative part with a non-numeric
+one (e.g. ``QA1_001`` next to ``QA1_Nets_001_000``) also recovers the numeric
+rows as their own grid: because digit runs are single atoms, the numeric grid
+has no longer prefix of its own and would otherwise be swallowed by the mixed
+bucket.
+
 describe_member(group, name, label) returns a MemberInfo for one member.
 """
 
@@ -369,6 +375,27 @@ def _build_candidates(internal, rows_by_id, type_mismatch_factor):
         # whose key ``((), ())`` is deliberately skipped; use ``.get`` so we do
         # not mutate ``by_pattern`` while iterating over it.
         prefix_support = len(by_pattern.get((pkey, ()), ()))
+
+        # Recover a clean numeric grid whose (prefix, suffix) is shared with
+        # rows that have a non-numeric iterative part (e.g. QA1_001..099 vs
+        # QA1_Nets_*). At atom granularity the digit run "001" is one atom, so
+        # the numeric grid has no longer prefix of its own and lands in the same
+        # bucket as the nested rows. Emit the purely-numeric rows as their own
+        # candidate; the rest stays in the broad mixed candidate and is usually
+        # captured by a more specific pattern anyway.
+        numeric_ids = []
+        for i in ids:
+            atoms = rows_by_id[i]['name_atoms']
+            mid = atoms[len(pkey):len(atoms) - len(skey)]
+            if mid and all(a[0] == 'digit' for a in mid):
+                numeric_ids.append(i)
+        if len(numeric_ids) >= MIN_MEMBERS and len(numeric_ids) < len(ids):
+            group_rows = [rows_by_id[i] for i in numeric_ids]
+            score, details = _score_candidate(pkey, skey, group_rows,
+                                              prefix_support, total,
+                                              type_mismatch_factor)
+            details.update(pkey=pkey, skey=skey, ids=numeric_ids)
+            candidates.append(details)
 
         # Split the name pattern by ``Type`` so a clear type majority can still
         # be recovered even when the whole pattern mixes types: the majority

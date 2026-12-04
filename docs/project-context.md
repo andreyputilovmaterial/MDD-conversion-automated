@@ -120,6 +120,14 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   The factor is overridable via `detect_groups(type_mismatch_factor=...)` and, on
   the `group` program, the `--tune-type-mismatch-factor` flag. The old type-leakage
   `reach_penalty` was removed.
+- A name pattern that mixes a purely-numeric iterative part with a non-numeric
+  one (e.g. `QA1_001` next to `QA1_Nets_001_000`) recovers the numeric rows as
+  their own grid: digit runs are single atoms, so the numeric grid has no longer
+  prefix of its own and lands in the same bucket as the nested rows.
+  `_build_candidates` emits the purely-numeric rows as a separate candidate
+  (numeric-only, not a general alphabetic/mixed split, to avoid two same-named
+  groups). On the real survey maps this recovered 22 grids (QA1, QA2, QN1, QN2,
+  QN3, …) with zero changes to existing groups.
 - Scoring tuning knobs are exposed on the `group` program under a uniform `--tune-*`
   prefix (planned for a larger set of tuning overrides). The first is
   `--tune-type-mismatch-factor`, which accepts a value in `[0, 1]` (`0` = maximum

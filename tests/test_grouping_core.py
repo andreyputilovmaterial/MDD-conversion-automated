@@ -153,6 +153,27 @@ def test_mixed_type_high_factor_merges_majority():
         assert result[n] == 'QA1'
 
 
+def test_numeric_grid_recovered_from_nested_prefix():
+    # A purely-numeric grid (QA1_001..003) that shares its prefix with a
+    # nested grid (QA1_Nets_*) is still recovered as its own group: the digit
+    # run "001" is one atom, so the numeric grid has no longer prefix of its
+    # own and would otherwise be swallowed by the mixed nested bucket.
+    names = ['QA1_001', 'QA1_002', 'QA1_003',
+             'QA1_Nets_001_000', 'QA1_Nets_001_001',
+             'QA1_Nets_001_002', 'QA1_Nets_001_003']
+    types = ['numeric-codes'] * 3 + ['catflag'] * 4
+    rows = [(n, '', t) for n, t in zip(names, types)]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows)
+    result = {}
+    for i, gi in enumerate(det.assignment):
+        result[rows[i][0]] = det.groups[gi].base if gi is not None else None
+    for n in names[:3]:
+        assert result[n] == 'QA1'
+    for n in names[3:]:
+        assert result[n] is not None
+
+
 def test_group_name_includes_suffix():
     # A constant trailing part stays in the group name, so the group keeps the
     # suffix (not just the stripped prefix).
