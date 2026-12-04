@@ -198,6 +198,11 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   green and it is worded `saving as "<absolute path>"`; the `Read N variables from …`
   line is uncoloured.
 
+- `build.bat` aborts early with a clear message when `dist` cannot be cleared or
+  created (e.g. a locked bundle file or open editor handle) instead of ignoring the
+  `RMDIR`/`MKDIR` failure and letting `pinliner` fail later; it also checks
+  `ERRORLEVEL` after each `COPY`.
+
 ## Roadmap / open questions
 
 - Wire the MDD conversion step (`MDD-read-py`) into the launcher as its own
