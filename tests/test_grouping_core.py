@@ -72,8 +72,8 @@ def test_meaningful_numeric_group_still_groups():
 
 def test_type_mismatch_does_not_group_by_default():
     # A balanced stem shared across two different types does not group by
-    # default: with no clear type majority the mixed candidate is penalised in
-    # proportion to its mismatched rows and falls below the score threshold.
+    # default: with no clear type majority the mixed candidate is penalised per
+    # mismatched row and falls below the score threshold.
     names = ['QA1_001', 'QA1_002', 'QA1_003', 'QA1_004', 'QA1_005',
              'QA1_006', 'QA1_007', 'QA1_008', 'QA1_009', 'QA1_010']
     types = ['catflag'] * 5 + ['numeric-codes'] * 5
@@ -151,6 +151,87 @@ def test_mixed_type_high_factor_merges_majority():
         result[rows[i][0]] = det.groups[gi].base if gi is not None else None
     for n in names:
         assert result[n] == 'QA1'
+
+
+def test_type_mismatch_per_row_penalty_merges_two_plus_one():
+    # The per-row type charge is small enough that a single odd-type row joins a
+    # 2-row majority at the relaxed factor (the L1+ default): the marginal size
+    # gain of the third row outweighs one mismatched row.
+    names = ['QA1_001', 'QA1_002', 'QA1_003']
+    types = ['catflag'] * 2 + ['numeric-codes']
+    rows = [(n, '', t) for n, t in zip(names, types)]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows, type_mismatch_factor=0.85)
+    result = {}
+    for i, gi in enumerate(det.assignment):
+        result[rows[i][0]] = det.groups[gi].base if gi is not None else None
+    for n in names:
+        assert result[n] == 'QA1'
+
+
+def test_type_mismatch_per_row_penalty_splits_three_plus_one():
+    # The same odd row does NOT join a 3-row majority at the same relaxed factor:
+    # the marginal size gain of the fourth row is smaller than the per-row type
+    # charge, so the 3 group and the odd row is left as a singleton.
+    names = ['QA1_001', 'QA1_002', 'QA1_003', 'QA1_004']
+    types = ['catflag'] * 3 + ['numeric-codes']
+    rows = [(n, '', t) for n, t in zip(names, types)]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows, type_mismatch_factor=0.85)
+    result = {}
+    for i, gi in enumerate(det.assignment):
+        result[rows[i][0]] = det.groups[gi].base if gi is not None else None
+    for n in names[:3]:
+        assert result[n] == 'QA1'
+    assert result[names[3]] is None
+
+
+def test_type_mismatch_per_row_penalty_merges_strong_three_plus_one():
+    # A very strong name match (long, rare prefix) outweighs the per-row type
+    # charge for a 3+1 pattern, so the odd row joins at the same relaxed factor.
+    names = ['ZXColorGrid_001', 'ZXColorGrid_002', 'ZXColorGrid_003',
+             'ZXColorGrid_004']
+    types = ['catflag'] * 3 + ['numeric-codes']
+    rows = [(n, '', t) for n, t in zip(names, types)]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows, type_mismatch_factor=0.85)
+    result = {}
+    for i, gi in enumerate(det.assignment):
+        result[rows[i][0]] = det.groups[gi].base if gi is not None else None
+    for n in names:
+        assert result[n] == 'ZXColorGrid'
+
+
+def test_type_mismatch_per_row_penalty_splits_five_plus_one():
+    # A single odd-type row never joins a 5+ majority at the relaxed factor: the
+    # marginal size gain is too small, so the majority groups and the odd row
+    # stays detached.
+    names = ['QA1_%03d' % i for i in range(1, 7)]
+    types = ['catflag'] * 5 + ['numeric-codes']
+    rows = [(n, '', t) for n, t in zip(names, types)]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows, type_mismatch_factor=0.85)
+    result = {}
+    for i, gi in enumerate(det.assignment):
+        result[rows[i][0]] = det.groups[gi].base if gi is not None else None
+    for n in names[:5]:
+        assert result[n] == 'QA1'
+    assert result[names[5]] is None
+
+
+def test_type_mismatch_no_majority_does_not_group():
+    # A mix with no clear type majority (1+1) is charged the fixed balance
+    # penalty and stays ungrouped even at the relaxed higher-level factor.
+    names = ['QA1_001', 'QA1_002']
+    types = ['catflag', 'numeric-codes']
+    rows = [(n, '', t) for n, t in zip(names, types)]
+    rows += [(n, '', 'text') for n in _unrelated(200)]
+    det = grouping_core.detect_groups(rows, type_mismatch_factor=0.85)
+    result = {}
+    for i, gi in enumerate(det.assignment):
+        result[rows[i][0]] = det.groups[gi].base if gi is not None else None
+    assert result['QA1_001'] is None
+    assert result['QA1_002'] is None
 
 
 def test_numeric_grid_recovered_from_nested_prefix():

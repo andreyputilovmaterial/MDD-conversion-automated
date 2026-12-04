@@ -214,6 +214,44 @@ def test_run_grouping_passes_type_mismatch_factor(monkeypatch):
     assert captured['factor'] == 0.5
 
 
+def test_default_type_mismatch_factor_by_level():
+    assert pgroup._default_type_mismatch_factor(0) == grouping_core.TYPE_MISMATCH_FACTOR
+    assert pgroup._default_type_mismatch_factor(1) == pgroup.TYPE_MISMATCH_FACTOR_HIGHER
+    assert pgroup._default_type_mismatch_factor(2) == pgroup.TYPE_MISMATCH_FACTOR_HIGHER
+    assert pgroup._default_type_mismatch_factor(12) == pgroup.TYPE_MISMATCH_FACTOR_HIGHER
+
+
+def test_run_grouping_resolves_level_default_factor(monkeypatch):
+    captured = {}
+
+    def _fake_detect(rows, type_mismatch_factor=None):
+        captured['factor'] = type_mismatch_factor
+        return grouping_core.Detection(groups=(), assignment=(None,) * len(rows))
+
+    monkeypatch.setattr(pgroup, 'detect_groups', _fake_detect)
+
+    # L0 -> near-restrictive default.
+    l0 = map_core.new_map()
+    l0.variables = [
+        map_core.empty_variables_row('A_1', 'A', 'text'),
+        map_core.empty_variables_row('A_2', 'B', 'text'),
+    ]
+    pgroup.run_grouping(l0, now=T0, level=0)
+    assert captured['factor'] == grouping_core.TYPE_MISMATCH_FACTOR
+
+    # L1 -> relaxed higher-level default.
+    captured.clear()
+    l1 = map_core.new_map()
+    l1.variables = [
+        _filled_row('M5_001', 'M5_', '_001', group_type='grid-001,002'),
+        _filled_row('M5_002', 'M5_', '_002', group_type='grid-001,002'),
+    ]
+    for row in l1.variables:
+        row['L1 group label'] = ''
+    pgroup.run_grouping(l1, now=T0, level=1)
+    assert captured['factor'] == pgroup.TYPE_MISMATCH_FACTOR_HIGHER
+
+
 def test_entry_point_parses_tune_flag(tmp_path, monkeypatch):
     captured = {}
 

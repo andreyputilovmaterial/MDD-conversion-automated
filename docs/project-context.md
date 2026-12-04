@@ -74,9 +74,9 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   `-` and a lossless, comma-separated slug of every ``iter`` value
   in the group (e.g. `grid-001,002,003`, `multi-punch-1,2`). `block` is now
   reachable in principle (mixed-type grouping is scored, not hard-rejected) but
-  practically never appears: a mixed-type candidate is penalised in proportion
-  to its mismatched rows (scaled by `(1 - TYPE_MISMATCH_FACTOR)`, `0.0001`), so
-  it falls below the score threshold unless that factor is relaxed.
+  practically never appears: a mixed-type candidate is penalised per mismatched
+  row (scaled by `(1 - TYPE_MISMATCH_FACTOR)`, `0.0001`), so it falls below the
+  score threshold unless that factor is relaxed.
 - The grouping columns were reorganised (2026-12-04): the separate `L1 group`
   (base) column was dropped, so `L1 group name` is now the single group-name
   column and doubles as the name input for the next pass. The per-level order is
@@ -111,15 +111,20 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   the earlier hardcoded `MIN_PREFIX`/`MIN_COMMON`/`MIN_RATIO` gates and the removed
   `W_MIDLEN` reward for long iterative parts. Type is a graded discriminator: a
   name-pattern candidate whose rows share one `Type` is scored normally, while a
-  mixed candidate is penalised in proportion to the fraction of rows that diverge
-  from the majority type (`impurity`), scaled by `(1 - TYPE_MISMATCH_FACTOR)`
-  (`0.0001` = near-full penalty, `1` = no penalty). A clear type majority within a
-  name pattern is recovered as its own homogeneous group by default (the minority
-  rows are left as singletons), so `8X+1Y` groups the 8 and leaves the 1; a balanced
-  mix (e.g. `5+5`) is not split and stays ungrouped unless the factor is relaxed.
-  The factor is overridable via `detect_groups(type_mismatch_factor=...)` and, on
-  the `group` program, the `--tune-type-mismatch-factor` flag. The old type-leakage
-  `reach_penalty` was removed.
+  mixed candidate is penalised, scaled by `(1 - TYPE_MISMATCH_FACTOR)` (`0.0001` =
+  near-full penalty, `1` = no penalty). A clear type majority (one type with `>=
+  MIN_MEMBERS` rows that is strictly larger than the others, e.g. `2+1` or `8+1`)
+  is charged per mismatched row (`TYPE_MISMATCH_PENALTY`), so one odd row's cost is
+  independent of group size and a small tight group absorbs it more readily than a
+  large one (the `log1p` marginal size gain is bigger for a small group). A mix
+  with no clear majority (`1+1`, `5+5`, ...) is charged a fixed
+  `TYPE_BALANCE_PENALTY` instead, so it stays ungrouped unless the factor is close
+  to 1. A clear type majority within a name pattern is recovered as its own
+  homogeneous group by default (the minority rows are left as singletons), so
+  `8X+1Y` groups the 8 and leaves the 1. The factor is overridable via
+  `detect_groups(type_mismatch_factor=...)` and, on the `group` program, the
+  `--tune-type-mismatch-factor` flag. The old type-leakage `reach_penalty` was
+  removed.
 - A name pattern that mixes a purely-numeric iterative part with a non-numeric
   one (e.g. `QA1_001` next to `QA1_Nets_001_000`) recovers the numeric rows as
   their own grid: digit runs are single atoms, so the numeric grid has no longer
@@ -132,8 +137,13 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   prefix (planned for a larger set of tuning overrides). The first is
   `--tune-type-mismatch-factor`, which accepts a value in `[0, 1]` (`0` = maximum
   mixed-type penalty, `1` = no penalty) and is threaded through `run_grouping` into
-  `detect_groups`. The penalty magnitude itself is the constant
-  `TYPE_MISMATCH_PENALTY` (`100.0`).
+  `detect_groups`. The penalty constants are `TYPE_MISMATCH_PENALTY` (`4.0`, per
+  mismatched row of a clear-majority mix) and `TYPE_BALANCE_PENALTY` (`100.0`, for
+  a mix with no clear majority). When the flag is omitted, the default depends on
+  the pass level: `L0` uses `TYPE_MISMATCH_FACTOR` (`0.0001`, near-restrictive) and
+  `L1`+ uses `TYPE_MISMATCH_FACTOR_HIGHER` (`0.85`), chosen so a 3-row `2+1`
+  pattern groups, a `3+1` pattern groups only on a very strong name match, and a
+  `5+` pattern keeps its odd row detached.
 - Label common prefix/suffix are word-boundary aware and truncation-tolerant.
   ``common_prefix_chars`` stops at a word boundary (never cuts a word in half),
   and ``common_suffix_string`` recovers a constant label tail that was truncated
@@ -199,10 +209,5 @@ Both programs read/write a single shared `.xlsx` "conversion map" (passed via
   cells (`L1 group name`, `L1 group score`, `L1 group label`) verbatim,
   so the score/pattern are not recomputed for the added member. Revisit if per-group
   score accuracy is needed.
-- The mixed-type penalty magnitude (`TYPE_MISMATCH_PENALTY = 100.0`) makes
-  `--tune-type-mismatch-factor` nearly binary for a clear type majority: the odd
-  row joins only around `f ≈ 1` (because the homogeneous `N-1` subset and the
-  mixed `N` candidate differ by barely more than the penalty). Revisit if a
-  gentler, more granular dial is wanted.
 
 

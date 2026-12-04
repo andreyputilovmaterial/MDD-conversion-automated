@@ -72,6 +72,19 @@ def _probability_factor(value):
     return factor
 
 
+# Default mixed-type tolerance for higher-level passes (L1, L2, ...). At L0 the
+# default stays TYPE_MISMATCH_FACTOR (near-restrictive); at higher levels the
+# default is relaxed so that a 3-row 2+1 pattern still groups, a 3+1 pattern
+# groups only on a very strong name match, and a 5+ pattern keeps its odd row
+# detached (see the per-row penalty in grouping_core).
+TYPE_MISMATCH_FACTOR_HIGHER = 0.85
+
+
+def _default_type_mismatch_factor(level):
+    """Return the default type-mismatch factor for a pass level."""
+    return TYPE_MISMATCH_FACTOR if int(level) == 0 else TYPE_MISMATCH_FACTOR_HIGHER
+
+
 _LEVEL_RE = re.compile(r'\s*l?(\d+)\s*', re.IGNORECASE)
 
 
@@ -285,6 +298,8 @@ def run_grouping(data, now=None, type_mismatch_factor=None, level=0):
     names = [row.get('Variable name', '') for row in rows]
     warnings = []
     level = int(level)
+    if type_mismatch_factor is None:
+        type_mismatch_factor = _default_type_mismatch_factor(level)
 
     if level >= 1:
         _run_level_pass(rows, level, now, type_mismatch_factor)
@@ -404,12 +419,14 @@ def entry_point(*argcs, **kwargs):
     parser.add_argument(
         '--tune-type-mismatch-factor',
         type=_probability_factor,
-        default=TYPE_MISMATCH_FACTOR,
+        default=None,
         help=(
             'Mixed-type grouping tolerance in [0, 1]; a mixed-type group is '
-            'penalised in proportion to its mismatched rows, scaled by '
-            '(1 - this factor). 1 = no penalty (mixed allowed), 0 = maximum '
-            'penalty. Default: %(default)s.'
+            'penalised per mismatched row, scaled by (1 - this factor). '
+            '1 = no penalty (mixed allowed), 0 = maximum penalty. When omitted, '
+            'the default depends on --level: L0 uses %.4f (near-restrictive), '
+            'L1 and above use %.2f.'
+            % (TYPE_MISMATCH_FACTOR, TYPE_MISMATCH_FACTOR_HIGHER)
         ),
     )
     args, _ = parser.parse_known_args()

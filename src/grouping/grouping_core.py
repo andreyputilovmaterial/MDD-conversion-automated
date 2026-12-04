@@ -21,8 +21,13 @@ Duplicate variable names are an integrity error: :func:`detect_groups` raises a
 ``ValueError`` because a group of identical names has no unique iterative part.
 
 Rows of different ``Type`` may share one group, but a mixed-type candidate's
-score is reduced by a penalty proportional to the fraction of rows that diverge
-from the majority type (``impurity``), scaled by ``(1 - type_mismatch_factor)``.
+score is reduced by a type penalty scaled by ``(1 - type_mismatch_factor)``.
+A clear type majority (one type with ``>= MIN_MEMBERS`` rows that is strictly
+larger than the others, e.g. ``2+1`` or ``8+1``) is charged per mismatched row,
+so one odd row costs the same whether it joins a 3-row or a 9-row group and a
+small tight group absorbs it more readily (its ``log1p`` size gain is larger).
+A mix with no clear majority (``1+1``, ``5+5``, ...) is charged a fixed
+``TYPE_BALANCE_PENALTY`` and stays ungrouped unless the factor is close to 1.
 With the default ``TYPE_MISMATCH_FACTOR`` (``0.0001``) a mixed group is
 practically never selected, while a clear type majority within the same name
 pattern is recovered as its own homogeneous group. Callers can override the
@@ -54,14 +59,21 @@ W_LABEL = 0.05    # per char of common label part (weak)
 LABEL_CAP = 3.0   # cap on the label contribution
 
 # A candidate that mixes rows of different ``Type`` is not rejected outright:
-# it is penalised in proportion to the fraction of rows that diverge from the
-# majority type (``impurity``), scaled by ``(1 - TYPE_MISMATCH_FACTOR)``. So a
-# mixed group stays possible but is made drastically less likely. 1.0 = no
-# penalty, 0.5 = half the penalty, 0.0001 = near-full penalty (the catastrophic
-# default). Callers can override this per detection without changing the
-# scoring shape.
+# it is penalised and stays possible but is made drastically less likely.
+# 1.0 = no penalty, 0.5 = half the penalty, 0.0001 = near-full penalty (the
+# default). Two cases:
+#   * a clear type majority (one type with >= MIN_MEMBERS rows that is strictly
+#     larger than the others, e.g. 2+1 or 8+1) is charged per mismatched row, so
+#     one odd row costs the same regardless of group size and a small tight group
+#     absorbs it more readily than a large one (a granular, tunable dial);
+#   * a mix with no clear majority (1+1, 5+5, ...) is genuinely ambiguous and is
+#     charged a fixed TYPE_BALANCE_PENALTY, so it stays ungrouped unless the
+#     factor is close to 1.
+# Callers can override the factor per detection without changing the scoring
+# shape.
 TYPE_MISMATCH_FACTOR = 0.0001
-TYPE_MISMATCH_PENALTY = 100.0   # points subtracted per unit of impurity
+TYPE_MISMATCH_PENALTY = 4.0    # points per mismatched row (clear-majority mix)
+TYPE_BALANCE_PENALTY = 100.0   # points for a mix with no clear type majority
 
 SCORE_THRESHOLD = 4.0
 MIN_MEMBERS = 2
@@ -306,19 +318,33 @@ def _score_candidate(pkey, skey, rows, prefix_support, total,
              - mixed_penalty)
 
     # Type is a graded discriminator, not a hard rejection: a homogeneous
-    # candidate is unpenalised, while a mixed candidate is penalised in
-    # proportion to how many rows diverge from the majority type (``impurity``),
-    # scaled by ``(1 - type_mismatch_factor)``. Factor 1 therefore allows mixing
-    # freely and factor 0 applies the full penalty.
+    # candidate is unpenalised, while a mixed candidate is penalised and scaled
+    # by ``(1 - type_mismatch_factor)`` (factor 1 allows mixing freely, factor 0
+    # applies the full penalty). A clear type majority (one type reaches
+    # MIN_MEMBERS and is strictly larger than the others) is charged per
+    # mismatched row, so one odd row's cost is independent of group size and a
+    # small tight group absorbs it more readily than a large one. A mix with no
+    # clear majority is charged a fixed balance penalty instead, so it stays
+    # ungrouped unless the factor is close to 1.
     types = sorted({r['type'] for r in rows})
     type_mixed = len(types) > 1
-    impurity = 0.0
+    mismatched = 0
+    has_clear_majority = False
     if type_mixed:
         type_counts = defaultdict(int)
         for r in rows:
             type_counts[r['type']] += 1
-        impurity = 1.0 - max(type_counts.values()) / len(rows)
-    type_penalty = TYPE_MISMATCH_PENALTY * impurity * (1.0 - type_mismatch_factor)
+        counts = sorted(type_counts.values(), reverse=True)
+        mismatched = len(rows) - counts[0]
+        has_clear_majority = counts[0] >= MIN_MEMBERS and counts[0] > counts[1]
+    impurity = mismatched / len(rows) if len(rows) else 0.0
+    if type_mixed:
+        if has_clear_majority:
+            type_penalty = TYPE_MISMATCH_PENALTY * mismatched * (1.0 - type_mismatch_factor)
+        else:
+            type_penalty = TYPE_BALANCE_PENALTY * (1.0 - type_mismatch_factor)
+    else:
+        type_penalty = 0.0
     score -= type_penalty
 
     if all_digit and fixed:
@@ -340,7 +366,8 @@ def _score_candidate(pkey, skey, rows, prefix_support, total,
         label_suffix=label_suffix,
         types=types, type_mixed=type_mixed,
         type_factor=type_mismatch_factor, type_penalty=type_penalty,
-        impurity=impurity,
+        impurity=impurity, mismatched=mismatched,
+        has_clear_majority=has_clear_majority,
     )
     return score, details
 
@@ -499,7 +526,8 @@ def detect_groups(rows, type_mismatch_factor=None):
                 label=c['label_score'],
                 type_mixed=c['type_mixed'], types=c['types'],
                 type_factor=c['type_factor'], type_penalty=c['type_penalty'],
-                impurity=c['impurity'],
+                impurity=c['impurity'], mismatched=c['mismatched'],
+                has_clear_majority=c['has_clear_majority'],
             ),
         ))
 

@@ -48,7 +48,8 @@ already partially grouped):
 
 ```console
 python mdmautoconversion_bundle.py --program group --map map.xlsx
-# optional: relax the mixed-type penalty (1 = no penalty, 0 = max, default 0.0001)
+# optional: relax the mixed-type penalty (1 = no penalty, 0 = max).
+# When omitted, the default is 0.0001 at L0 and 0.85 at L1+.
 python mdmautoconversion_bundle.py --program group --map map.xlsx --tune-type-mismatch-factor 0.5
 ```
 
